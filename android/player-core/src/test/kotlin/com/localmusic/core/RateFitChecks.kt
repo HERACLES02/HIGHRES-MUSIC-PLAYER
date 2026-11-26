@@ -29,17 +29,21 @@ fun rateFitChecks() {
     verify(RateFit.target(192000, m2, 30, carriesEncoderTrim = true) == 192000,
         "formats carrying encoder delay/padding are not fitted (Media3 trims frames at the configured rate)")
     verify(RateFit.target(192000, m2, 34) == 96000, "down-fit is the same on Android 14+")
-    verify(RateFit.target(44100, m2, 30) == 88200, "44.1 kHz up-fits to 88.2 kHz on Android 11")
+    // Increment 4: the OPPO CPH1937's audio policy mixed an 88.2 kHz float track at 48 kHz/16-bit although the M2
+    // lists 88.2 kHz, while 96 kHz reached a DIRECT output. So only the 48 kHz family is doubled.
+    verify(RateFit.target(44100, m2, 30) == 44100, "44.1 kHz is not up-fitted on Android 11 (88.2 kHz was mixed anyway)")
+    verify(RateFit.target(44100, m2, 33) == 44100, "44.1 kHz is not up-fitted on Android 13")
+    verify(RateFit.target(22050, m2 + 44100, 30) == 22050, "no 44.1-family up-fit at any rate")
     verify(RateFit.target(48000, m2, 30) == 96000, "48 kHz up-fits to 96 kHz on Android 11")
-    verify(RateFit.target(44100, m2, 33) == 88200, "Android 13 still up-fits")
+    verify(RateFit.target(48000, m2, 33) == 96000, "Android 13 still up-fits 48 kHz")
     verify(RateFit.target(44100, m2, 34) == 44100 && RateFit.target(48000, m2, 35) == 48000,
         "no up-fit on Android 14+ (exact-rate mixer attributes accept 44.1/48 kHz)")
     verify(RateFit.target(44100, m2, 29) == 44100, "no up-fit below Android 11 (no preferred USB route there)")
     verify(RateFit.target(44100, setOf(44100, 48000, 96000), 30) == 44100, "44.1 kHz on a DAC without 88.2 kHz is not up-fitted")
     verify(RateFit.target(48000, setOf(44100, 48000, 88200), 30) == 48000, "48 kHz on a DAC without 96 kHz is not up-fitted")
     verify(RateFit.target(44100, emptySet(), 30) == 44100, "no DAC rates: no up-fit")
-    verify(RateFit.target(44100, m2, 30, channelCount = 1) == 44100, "only stereo is up-fitted")
-    verify(RateFit.target(44100, m2, 30, carriesEncoderTrim = true) == 44100, "formats carrying encoder delay/padding are not up-fitted")
+    verify(RateFit.target(48000, m2, 30, channelCount = 1) == 48000, "only stereo is up-fitted")
+    verify(RateFit.target(48000, m2, 30, carriesEncoderTrim = true) == 48000, "formats carrying encoder delay/padding are not up-fitted")
     verify(RateFit.target(24000, setOf(48000), 30) == 24000, "a doubled rate that is still <= 48 kHz is not a fit")
     verify(AppResample(44100, 88200).stages == 1, "1:2 is one halfband stage")
     verify(RateFit.describe(AppResample(44100, 88200)) == "44.1 → 88.2 kHz (1:2 halfband)", "Audio info line for 1:2")

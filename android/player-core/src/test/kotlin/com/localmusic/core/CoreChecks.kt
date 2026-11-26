@@ -397,30 +397,30 @@ private fun signalBadgeChecks() {
     val wired = OutputFacts(OutputRoute.ANDROID_MIXER, device = OutputDeviceKind.WIRED)
     val usb96 = OutputFacts(OutputRoute.ANDROID_ACCEPTED, 96000, PcmTargetEncoding.PCM_FLOAT, OutputDeviceKind.USB)
     val unsupported = OutputFacts(OutputRoute.RATE_UNSUPPORTED, device = OutputDeviceKind.USB)
-    fun same(got: String, want: String) = expect(got == want, "Signal badge: want '$want', got '$got'")
-    same(SignalBadge.text(flac2496, wired, direct = false), "FLAC 24/96 → Android mixer · Wired")
-    same(SignalBadge.text(flac2496, usb96, direct = false), "FLAC 24/96 → Android 96 kHz float · USB")
-    same(SignalBadge.text(flac1644, unsupported, direct = false), "FLAC 16/44.1 → Android mixer · rate unsupported")
-    same(SignalBadge.text(flac1644, OutputFacts(OutputRoute.ANDROID_MIXER, device = OutputDeviceKind.USB), direct = false),
-        "FLAC 16/44.1 → Android mixer · USB")
-    same(SignalBadge.text(flac2496, null, direct = false), "FLAC 24/96")
-    val flac24192 = audio("audio/flac", 192000, 24)
-    same(SignalBadge.text(flac24192, usb96.copy(appResample = AppResample(192000, 96000)), direct = false),
-        "FLAC 24/192 → 96 kHz (app) → Android float · USB")
-    same(SignalBadge.text(flac24192, OutputFacts(OutputRoute.ANDROID_MIXER, device = OutputDeviceKind.USB, appResample = AppResample(192000, 96000)), direct = false),
-        "FLAC 24/192 → 96 kHz (app) → Android mixer · USB")
-    same(SignalBadge.text(flac1644, OutputFacts(OutputRoute.ANDROID_ACCEPTED, 88200, PcmTargetEncoding.PCM_FLOAT, OutputDeviceKind.USB,
-        AppResample(44100, 88200)), direct = false), "FLAC 16/44.1 → 88.2 kHz (app) → Android float · USB")
-    same(SignalBadge.text(flac24192, unsupported, direct = false), "FLAC 24/192 → Android mixer · rate unsupported")
-    same(SignalBadge.text(audio("audio/mpeg", 44100, 16), OutputFacts(OutputRoute.ANDROID_MIXER, device = OutputDeviceKind.BLUETOOTH), direct = false),
-        "MP3 44.1 → Android mixer · Bluetooth")
-    same(SignalBadge.text(audio("audio/alac", 48000, 24), OutputFacts(OutputRoute.ANDROID_MIXER, device = OutputDeviceKind.SPEAKER), direct = false),
-        "ALAC 24/48 → Android mixer · Speaker")
-    same(SignalBadge.text(audio("audio/x-unknown", null, null), wired, direct = false), "Audio · details unknown")
-    same(SignalBadge.text(flac2496, usb96, direct = true), "FLAC · 24-bit / 96 kHz")
-    same(SignalBadge.text(flac2496, OutputFacts(OutputRoute.ANDROID_MIXER), direct = false), "FLAC 24/96 → Android mixer")
-    same(SignalBadge.text(audio("audio/flac", 44100, null), OutputFacts(OutputRoute.ANDROID_ACCEPTED, 88200, PcmTargetEncoding.PCM_24BIT_PACKED, OutputDeviceKind.USB), direct = false),
-        "FLAC 44.1 → Android 88.2 kHz 24-bit · USB")
+    fun same(got: String?, want: String?) = expect(got == want, "Signal badge: want '$want', got '$got'")
+    // Now Playing shows only the file format; the route goes into the window opened by tapping it.
+    same(SignalBadge.short(flac1644, direct = false), "FLAC 16/44.1 kHz")
+    same(SignalBadge.short(flac2496, direct = false), "FLAC 24/96 kHz")
+    same(SignalBadge.short(audio("audio/mpeg", 44100, 16), direct = false), "MP3 44.1 kHz")
+    same(SignalBadge.short(audio("audio/flac", null, 24), direct = false), "FLAC")
+    same(SignalBadge.short(audio("audio/x-unknown", null, null), direct = false), "Audio · details unknown")
+    same(SignalBadge.short(flac2496, direct = true), "FLAC · 24-bit / 96 kHz")
+    same(SignalBadge.route(wired, direct = false), "Android mixer · Wired")
+    same(SignalBadge.route(usb96, direct = false), "Android 96 kHz float · USB")
+    same(SignalBadge.route(unsupported, direct = false), "Android mixer · rate unsupported")
+    same(SignalBadge.route(OutputFacts(OutputRoute.ANDROID_MIXER, device = OutputDeviceKind.USB), direct = false), "Android mixer · USB")
+    same(SignalBadge.route(null, direct = false), null)
+    same(SignalBadge.route(usb96, direct = true), null)
+    same(SignalBadge.route(usb96.copy(appResample = AppResample(192000, 96000)), direct = false), "96 kHz (app) → Android float · USB")
+    same(SignalBadge.route(OutputFacts(OutputRoute.ANDROID_MIXER, device = OutputDeviceKind.USB, appResample = AppResample(192000, 96000)), direct = false),
+        "96 kHz (app) → Android mixer · USB")
+    same(SignalBadge.route(OutputFacts(OutputRoute.ANDROID_ACCEPTED, 96000, PcmTargetEncoding.PCM_FLOAT, OutputDeviceKind.USB,
+        AppResample(48000, 96000)), direct = false), "96 kHz (app) → Android float · USB")
+    same(SignalBadge.route(OutputFacts(OutputRoute.ANDROID_MIXER, device = OutputDeviceKind.BLUETOOTH), direct = false), "Android mixer · Bluetooth")
+    same(SignalBadge.route(OutputFacts(OutputRoute.ANDROID_MIXER), direct = false), "Android mixer")
+    same(SignalBadge.route(OutputFacts(OutputRoute.ANDROID_ACCEPTED, 88200, PcmTargetEncoding.PCM_24BIT_PACKED, OutputDeviceKind.USB), direct = false),
+        "Android 88.2 kHz 24-bit · USB")
+    same(SignalBadge.route(OutputFacts(OutputRoute.ANDROID_ACCEPTED, device = OutputDeviceKind.USB), direct = false), "Android mixer · USB")
     val playingA = SignalBadge.remember(null, "a", playing = true, observed = usb96)
     expect(playingA?.facts == usb96, "Playing records the output end")
     expect(SignalBadge.remember(playingA, "a", playing = false, observed = null)?.facts == usb96,

@@ -54,7 +54,7 @@ internal fun nowPlayingBackground(): Modifier {
         base.background(Brush.verticalGradient(0f to MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f), 0.5f to Color.Transparent)) else base
 }
 
-/** One line that never wraps: shrinks a little when too wide, then cuts the end (the device tag) with "…". */
+/** One line that never wraps: shrinks a little when too wide, then cuts the end with "…". */
 @Composable
 private fun SignalBadgeText(text: String, style: androidx.compose.ui.text.TextStyle) {
     var shrink by remember(text) { mutableStateOf(false) }
@@ -146,9 +146,13 @@ fun NowPlayingPanel(track: Track, art: String?, playback: PlaybackSnapshot, cont
         }
         val controls: @Composable () -> Unit = {
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = openAudioInfo, colors = ButtonDefaults.textButtonColors(contentColor = infoColor(MaterialTheme.colorScheme.primary))) {
-                SignalBadgeText(SignalBadge.text(track.audio, playback.output, playback.direct), readoutStyle(MaterialTheme.typography.labelMedium))
+            var signalOpen by remember(track.id) { mutableStateOf(false) }
+            val badge = SignalBadge.short(track.audio, playback.direct)
+            TextButton(onClick = { signalOpen = true }, colors = ButtonDefaults.textButtonColors(contentColor = infoColor(MaterialTheme.colorScheme.primary))) {
+                SignalBadgeText(badge, readoutStyle(MaterialTheme.typography.labelMedium))
             }
+            if (signalOpen) SignalDetailsDialog(controller, track.id.value.toString(), badge, SignalBadge.route(playback.output, playback.direct),
+                playback.direct, openAudioInfo) { signalOpen = false }
             SeekControls(track.id, position, duration, ready) { controller?.seekTo(it) }
             PlaybackButtons(playing, ready, { controller?.seekToPrevious() }, toggle, { controller?.seekToNext() },prominent=true)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {

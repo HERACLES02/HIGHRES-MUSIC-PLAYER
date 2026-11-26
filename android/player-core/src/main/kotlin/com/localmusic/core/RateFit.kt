@@ -11,8 +11,8 @@ data class AppResample(val fromHz: Int, val toHz: Int) {
 
 /**
  * Normal-mode Android USB route only: hand Android a rate the one USB DAC lists, in the same rate family, by an
- * integer step. Down: 176.4/352.8 → 88.2, 192/384 → 96 kHz. Up (Android 11–13 only): 44.1 → 88.2, 48 → 96 kHz,
- * because there Android's USB route only takes rates above 48 kHz and otherwise mixes them at 48 kHz.
+ * integer step. Down: 176.4/352.8 → 88.2, 192/384 → 96 kHz. Up (Android 11–13 only): 48 → 96 kHz, because there
+ * Android's USB route only takes rates above 48 kHz and otherwise mixes them at 48 kHz. 44.1 kHz is not doubled.
  */
 object RateFit {
     /** Returns [sourceHz] when the app should not resample. [dacRates] is empty unless the caller's conditions
@@ -22,6 +22,9 @@ object RateFit {
         if (channelCount != 2 || carriesEncoderTrim) return sourceHz
         // Android 14+ exact-rate mixer attributes already accept 44.1/48 kHz, so only Android 11–13 up-fits.
         if (!AndroidUsbBufferRules.eligibleRate(sourceHz)) {
+            // The 44.1 kHz family is left alone: on the OPPO CPH1937 (Android 11) the audio policy mixed an 88.2 kHz
+            // float track at 48 kHz/16-bit even though the DAC listed 88.2 kHz and the public checks accepted it.
+            if (sourceHz % 11025 == 0) return sourceHz
             val doubled = sourceHz * 2
             return if (sdkInt in 30..33 && doubled in dacRates && AndroidUsbBufferRules.eligibleRate(doubled)) doubled else sourceHz
         }
