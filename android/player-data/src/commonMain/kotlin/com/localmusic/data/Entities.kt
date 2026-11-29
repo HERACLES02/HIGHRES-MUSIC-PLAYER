@@ -66,3 +66,8 @@ data class FileEditRow(@PrimaryKey val id: String, val batchId: String, val trac
     val displayName: String, val phase: String, val backupPath: String, val stagedPath: String,
     val originalSha: String, val stagedSha: String, val payloadSha: String, val patch: String,
     val beforeJson: String, val afterJson: String, val coverMode: Int, val createdAtMs: Long, val updatedAtMs: Long, val result: String)
+
+/** Added in v6: how many times a song's playback reached the play mark (`PlayCounter`), keyed by the stable song identity. */
+@Entity(tableName = "play_count", foreignKeys = [ForeignKey(entity = TrackRow::class,
+    parentColumns = ["id"], childColumns = ["trackId"], onDelete = ForeignKey.RESTRICT)])
+data class PlayCountRow(@PrimaryKey val trackId: String, val plays: Long, val lastPlayedAtMs: Long)

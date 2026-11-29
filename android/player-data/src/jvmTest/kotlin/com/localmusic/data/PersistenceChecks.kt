@@ -296,6 +296,47 @@ private suspend fun migrationFrom2(path: Path) {
     db.close()
 }
 
+private suspend fun migrationFrom5(path: Path) {
+    val old = Room.databaseBuilder<LegacyDatabaseV5>(name = path.toString(), factory = { LegacyDatabaseV5_Impl() })
+        .setDriver(BundledSQLiteDriver()).build()
+    val t = track(1); val key = t.id.value.toString(); val seed = old.seed()
+    seed.track(TrackRow(key, ModelCodec.tags(t.tags), ModelCodec.audio(t.audio), t.availability.name, t.addedAtMs))
+    seed.source(SourceRow(UUID.randomUUID().toString(), key, "content://installed-v5", "DOCUMENT", 1024, 1, null, null))
+    val pid = PlaylistId.new(); seed.playlist(PlaylistRow(pid.value.toString(), "v5 playlist", "/private/cover.jpg", "v5 description"))
+    for (rank in 0..1) seed.entry(PlaylistEntryRow(UUID.randomUUID().toString(), pid.value.toString(), key, rank.toLong()))
+    seed.favorite(FavoriteRow(key))
+    val q = ListeningQueue().apply { start(listOf(t.id, t.id), 1); updatePosition(42000) }
+    val payload = SessionCodec.encode(q.snapshot())
+    seed.session(SessionRow("current", 1, payload, digest(payload), 1))
+    seed.resume(ResumeRow(key, 42000, false, 1))
+    old.close()
+    val frozen = Json.parseToJsonElement(Files.readString(Path.of("schemas", "com.localmusic.data.PlayerDatabase", "5.json")))
+        .jsonObject.getValue("database").jsonObject.getValue("identityHash").jsonPrimitive.content
+    BundledSQLiteDriver().open(path.toString()).use { connection ->
+        connection.prepare("SELECT identity_hash FROM room_master_table").use { s -> s.step(); expect(s.getText(0) == frozen, "v5 fixture matches the frozen installed v5 schema") }
+    }
+    var db = openPlayerDatabase(path.toString()); var repo = PlayerRepository(db)
+    expect(repo.track(t.id) == t.copy(sources = listOf(TrackSource("content://installed-v5", SourceKind.DOCUMENT, ContentStamp(1024, 1))), favorite = true),
+        "Installed v5 song, source and favorite survive v6 migration")
+    val playlist = repo.playlist(pid)
+    expect(playlist?.first == Playlist(pid, "v5 playlist", "/private/cover.jpg", "v5 description") && playlist.second.size == 2,
+        "Installed v5 playlist keeps name, cover, description and duplicate entries")
+    val restored = repo.loadSession() as SessionLoad.Restored
+    expect(restored.queue.snapshot() == q.snapshot() && !restored.queue.isPlaying, "Installed v5 queue restores paused after migration")
+    expect(repo.continuePosition(t.id) == 42000L, "Installed v5 resume position survives migration")
+    expect(repo.playCount(t.id) == 0L, "Migration starts every song at zero plays")
+    repo.recordPlay(t.id, 10); repo.recordPlay(t.id, 20)
+    expect(repo.playCount(t.id) == 2L, "Each recorded play adds one")
+    fails { repo.recordPlay(id(99), 30) }
+    db.close()
+    db = openPlayerDatabase(path.toString()); repo = PlayerRepository(db)
+    expect(repo.playCount(t.id) == 2L && repo.playCounts().single() == PlayCountRow(key, 2, 20), "Play count and last play time survive disk reopen")
+    db.close()
+    BundledSQLiteDriver().open(path.toString()).use { connection ->
+        connection.prepare("PRAGMA user_version").use { s -> s.step(); expect(s.getLong(0) == 6L, "Migrated database is version 6") }
+    }
+}
+
 private suspend fun invalidDatabase(path: Path) {
     val original = "This is not a SQLite database".toByteArray()
     Files.write(path, original)
@@ -315,7 +356,7 @@ fun main() = runBlocking {
         enrichmentChecks(); audioCodecChecks(); providerChecks(); codecChecks(); backupArchiveChecks(); backupRepositoryChecks(directory.resolve("backup.db")); persistence(directory.resolve("library.db")); recovery(directory.resolve("recovery.db"))
         versions(directory.resolve("versions.db")); migration(directory.resolve("migration.db"))
         playlistOperations(directory.resolve("playlists.db"))
-        migrationFrom2(directory.resolve("from-installed-v2.db")); invalidDatabase(directory.resolve("invalid.db"))
+        migrationFrom2(directory.resolve("from-installed-v2.db")); migrationFrom5(directory.resolve("from-installed-v5.db")); invalidDatabase(directory.resolve("invalid.db"))
         println("Room persistence checks passed: $checks assertions using real disk SQLite and generated Room DAOs.")
     } catch (t: Throwable) {
         primary = t

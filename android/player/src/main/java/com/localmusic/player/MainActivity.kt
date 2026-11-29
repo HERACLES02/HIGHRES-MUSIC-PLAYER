@@ -1063,6 +1063,12 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
             Text(artist(track)); Text("Album: ${track.tags.album ?: "Unknown"}")
             ArtworkCredits(library.details[track.id])
             Text("Duration: ${time(track.audio.durationMs)}")
+            var plays by remember(track.id) { mutableStateOf<Long?>(null) }
+            LaunchedEffect(track.id) {
+                try { plays = store?.repository()?.playCount(track.id) }
+                catch (e: CancellationException) { throw e } catch (_: Exception) {} // Informational only; the dialog works without it.
+            }
+            plays?.let { Text("Played ${countLabel(it.toInt(), "time")}") }
             Text("Source: ${PlaybackPresentation.quality(track.audio)}")
             Text(track.audio.channels?.let { countLabel(it, "channel") } ?: "Channel count unknown")
             Text("Status: ${track.availability.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }}")

@@ -41,6 +41,7 @@ class AppBackups(private val context: Context, private val store: MusicStore) {
             "resumes: ${saved.state.resumes == bundle.state.resumes}, " +
             "folders: ${saved.state.folders == bundle.state.folders}, " +
             "session: ${saved.state.session == bundle.state.session}, " +
+            "playCounts: ${saved.state.playCounts == bundle.state.playCounts}, " +
             "preferences: ${saved.state.preferences == bundle.state.preferences}, " +
             "assets: ${saved.assets.keys == bundle.assets.keys}"
         }

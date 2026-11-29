@@ -122,6 +122,8 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
     }
     val player = NormalSessionPlayer(this)
     val sleep = SleepTimer { android.os.SystemClock.elapsedRealtime() }
+    private val plays = PlayCounter()
+    private var playEntry: EntryId? = null
     val current: Track? get() = queue.current?.trackId?.let { id ->
         store?.state?.value?.let { state -> state.trackById[id]?.takeUnless { state.details[id]?.hidden==true } }
     }
@@ -156,7 +158,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
             if (!ready) { handler.postDelayed(this, 1000); return }
             if(!direct.selected){val playing=engine.isPlaying
                 badgeOutput=SignalBadge.remember(badgeOutput,queue.current?.trackId?.value?.toString().orEmpty(),playing,if(playing)routeManager.outputFacts().copy(appResample=outputProviders[engine]?.appResample)else null)}
-            observePosition(); player.refresh(); changed()
+            observePosition(); countPlay(); player.refresh(); changed()
             checkCrossfade()
             checkClippingState()
             val now = SystemClock.elapsedRealtime()
@@ -393,6 +395,8 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
         val item = mediaItem(track).buildUpon().setMediaId(selection.entry.id.value.toString()).build()
         seekIndexes.setPlaybackWindow(item.localConfiguration?.uri)
         engine.setMediaItem(item, selection.positionMs); engine.prepare()
+        // Reopening the same occurrence mid-song (Play after Stop, edit, output change) continues its playback.
+        if (selection.entry.id != playEntry || selection.positionMs == 0L) beginPlay()
         queue.pause()
         if (play && takeFocus()) { queue.play(); engine.play() }
         persist(); update()
@@ -456,6 +460,13 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
             (lookaheadToken == null || engine.currentMediaItem?.localConfiguration?.tag != lookaheadToken)) queue.updatePosition(engine.currentPosition.coerceAtLeast(0))
     }
     private fun persist() { if (ready && !persistenceBlocked && queue.current != null) store?.persist(queue.snapshot()) }
+    /** Starts a new countable playback of the current occurrence (new song, replay from the start, repeat-one loop). */
+    private fun beginPlay() { playEntry = queue.current?.id; plays.begin(current?.audio?.durationMs, queue.positionMs, SystemClock.elapsedRealtime()) }
+    /** Direct USB is outside play counting: while it is selected the counter only follows the position. */
+    private fun countPlay() {
+        if (plays.observe(queue.positionMs, SystemClock.elapsedRealtime(), !direct.selected && engine.isPlaying))
+            queue.current?.trackId?.let { store?.recordPlay(it) }
+    }
     private fun update() { if(!direct.selected && !retiringOutput){configureDeck(engine,queue.current?.trackId);refreshLookahead()};player.refresh();changed() }
     fun libraryChanged() {
         if (!ready) return
@@ -529,6 +540,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
             generation++; lookahead = null; lookaheadToken = null
             if (engine.currentMediaItemIndex > 0) engine.removeMediaItems(0, engine.currentMediaItemIndex)
         } finally { reconciling = false }
+        beginPlay()
         event("gapless_transition"); persist(); update()
     }
     private fun configureDeck(deck:ExoPlayer,id:TrackId?){
@@ -599,6 +611,8 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
             generation++;lookahead=null;lookaheadToken=null
             incoming.volume=0f;incoming.play()
         }finally{reconciling=false}
+        // Only the engine deck is observed, so the fading-out song stops earning time here.
+        beginPlay()
         event("crossfade_started");persist();update();handler.post(fadeTick)
     }
 

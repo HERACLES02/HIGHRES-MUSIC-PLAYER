@@ -184,6 +184,15 @@ class MusicStore(private val context: Context, private val scope: CoroutineScope
         }
     }
     fun persist(snapshot: QueueSnapshot) { if (!maintenance) saves.trySend(SessionTask.Save(snapshot)) }
+    /** Counts one play of [id]; PlaybackAuthority calls it at most once per playback. */
+    fun recordPlay(id: TrackId) {
+        val at = System.currentTimeMillis()
+        scope.launch {
+            try { repository().recordPlay(id, at) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error("Play count could not be saved: ${e.message}") }
+        }
+    }
     suspend fun flushSessionSaves() { val done = CompletableDeferred<Unit>(); saves.send(SessionTask.Barrier(done)); done.await() }
     fun error(text: String) { mutable.update { it.copy(error = text) } }
     fun clearError() { mutable.update { it.copy(error = "") } }

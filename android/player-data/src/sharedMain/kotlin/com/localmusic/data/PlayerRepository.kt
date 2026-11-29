@@ -25,7 +25,8 @@ class PlayerRepository(private val database: PlayerDatabase) {
             BackupPlaylist(playlist, requireNotNull(playlist(playlist.id)).second)
         }, tracks.flatMap { lyricVersions(it.id) }, tracks.mapNotNull { t ->
             dao.selectedLyrics(t.id.value.toString())?.let { t.id to uuid(it.versionId) }
-        }.toMap(), extras(), tracks.mapNotNull { dao.resume(it.id.value.toString()) }, folderGrants(), session, preferences)
+        }.toMap(), extras(), tracks.mapNotNull { dao.resume(it.id.value.toString()) }, folderGrants(), session, preferences,
+            tracks.mapNotNull { dao.playCount(it.id.value.toString()) })
     }
     suspend fun restoreBackup(state: AppBackup, assets: Map<String, String>, receipt: String) {
         BackupArchive.validate(state)
@@ -87,6 +88,11 @@ class PlayerRepository(private val database: PlayerDatabase) {
             state.session?.let { saveSession(it, System.currentTimeMillis()) }
             for (track in state.tracks) dao.deleteResume(track.id.value.toString())
             for (resume in state.resumes) dao.putResume(resume)
+            // Backups before version 4 carry no play counts: keep the counts this phone already has.
+            if (state.version >= 4) {
+                for (track in state.tracks) dao.deletePlayCount(track.id.value.toString())
+                for (count in state.playCounts) dao.putPlayCount(count)
+            }
             dao.putSession(SessionRow("restore_receipt", 1, receipt, hash(receipt), System.currentTimeMillis()))
         }
     }
@@ -259,6 +265,12 @@ class PlayerRepository(private val database: PlayerDatabase) {
         val old = dao.extra(track.value.toString())?.let { LibraryExtras.decode(it.payload) } ?: LibraryExtras()
         dao.putExtra(LibraryExtraRow(track.value.toString(), transform(old).encode()))
     }
+    suspend fun recordPlay(id: TrackId, atMs: Long) = transaction {
+        val key = id.value.toString()
+        dao.putPlayCount(PlayCountRow(key, (dao.playCount(key)?.plays ?: 0) + 1, atMs))
+    }
+    suspend fun playCount(id: TrackId): Long = dao.playCount(id.value.toString())?.plays ?: 0
+    suspend fun playCounts(): List<PlayCountRow> = dao.allPlayCounts()
     suspend fun edits(): List<FileEditRow> = dao.edits()
     suspend fun edit(id: String): FileEditRow? = dao.edit(id)
     suspend fun saveEdit(row: FileEditRow) = database.useWriterConnection { connection ->

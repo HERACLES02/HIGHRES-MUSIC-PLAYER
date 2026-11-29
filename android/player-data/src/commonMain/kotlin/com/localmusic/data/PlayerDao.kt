@@ -55,4 +55,8 @@ interface PlayerDao {
     @Upsert suspend fun putEdit(row: FileEditRow)
     @Query("SELECT * FROM file_edit ORDER BY createdAtMs DESC,id") suspend fun edits(): List<FileEditRow>
     @Query("SELECT * FROM file_edit WHERE id=:id") suspend fun edit(id: String): FileEditRow?
+    @Upsert suspend fun putPlayCount(row: PlayCountRow)
+    @Query("SELECT * FROM play_count WHERE trackId=:id") suspend fun playCount(id: String): PlayCountRow?
+    @Query("SELECT * FROM play_count ORDER BY trackId") suspend fun allPlayCounts(): List<PlayCountRow>
+    @Query("DELETE FROM play_count WHERE trackId=:id") suspend fun deletePlayCount(id: String)
 }

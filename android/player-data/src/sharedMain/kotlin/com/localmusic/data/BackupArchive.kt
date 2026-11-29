@@ -23,7 +23,7 @@ data class AppBackup(val tracks: List<Track> = emptyList(), val playlists: List<
     val lyrics: List<SavedLyrics> = emptyList(), val selections: Map<TrackId, UUID> = emptyMap(),
     val extras: Map<TrackId, LibraryExtras> = emptyMap(), val resumes: List<ResumeRow> = emptyList(),
     val folders: List<FolderGrant> = emptyList(), val session: QueueSnapshot? = null,
-    val preferences: BackupPreferences = BackupPreferences(), val version: Int = 3)
+    val preferences: BackupPreferences = BackupPreferences(), val playCounts: List<PlayCountRow> = emptyList(), val version: Int = 4)
 data class BackupBundle(val state: AppBackup, val assets: Map<String, ByteArray> = emptyMap())
 
 object BackupArchive {
@@ -77,6 +77,8 @@ object BackupArchive {
         }
         require(state.resumes.map{it.trackId}.distinct().size==state.resumes.size)
         state.resumes.forEach{require(TrackId(uuid(it.trackId)) in ids&&it.positionMs>=0&&it.updatedAtMs>=0)}
+        require(state.playCounts.map{it.trackId}.distinct().size==state.playCounts.size){"Duplicate play counts"}
+        state.playCounts.forEach{require(TrackId(uuid(it.trackId)) in ids&&it.plays>0&&it.lastPlayedAtMs>=0){"Invalid play count"}}
         require(state.folders.size<=10000&&state.folders.map{it.id}.distinct().size==state.folders.size&&state.folders.map{it.treeUri}.distinct().size==state.folders.size)
         state.folders.forEach{localUri(it.treeUri);require(it.grantedAtMs>=0)}
         state.session?.let{snapshot->
@@ -87,7 +89,7 @@ object BackupArchive {
     private fun encode(state:AppBackup):ByteArray {
         validate(state)
         val root=buildJsonObject {
-            put("version",3)
+            put("version",4)
             put("tracks",JsonArray(state.tracks.map{t->buildJsonObject{
                 put("id",t.id.value.toString());put("tags",Json.parseToJsonElement(ModelCodec.tags(t.tags)));put("audio",Json.parseToJsonElement(ModelCodec.audio(t.audio)))
                 put("availability",t.availability.name);put("addedAt",t.addedAtMs);put("favorite",t.favorite)
@@ -104,6 +106,7 @@ object BackupArchive {
             put("extras",JsonObject(state.extras.mapKeys{it.key.value.toString()}.mapValues{Json.parseToJsonElement(it.value.encode())}))
             put("resumes",JsonArray(state.resumes.map{v->buildJsonObject{put("track",v.trackId);put("position",v.positionMs);put("completed",v.completed);put("updated",v.updatedAtMs)}}))
             put("folders",JsonArray(state.folders.map{v->buildJsonObject{put("id",v.id.toString());put("uri",v.treeUri);put("flags",v.persistedFlags);put("granted",v.grantedAtMs)}}))
+            put("playCounts",JsonArray(state.playCounts.map{v->buildJsonObject{put("track",v.trackId);put("plays",v.plays);put("last",v.lastPlayedAtMs)}}))
             put("session",state.session?.let{Json.parseToJsonElement(SessionCodec.encode(it))}?:JsonNull)
             put("preferences",Json.parseToJsonElement(PreferenceCodec.encode(state.preferences)))
         }
@@ -119,7 +122,7 @@ object BackupArchive {
         return Json.parseToJsonElement(text).jsonObject
     }
     private fun decode(bytes:ByteArray):AppBackup {
-        val r=json(bytes);val v=r.num("version");require(v in 1L..3L){"Unsupported backup version"}
+        val r=json(bytes);val v=r.num("version");require(v in 1L..4L){"Unsupported backup version"}
         val tracks=r.array("tracks",100000).map{vItem->val o=vItem.jsonObject
             Track(TrackId(uuid(o.str("id"))),ModelCodec.tags(o.getValue("tags").toString()),ModelCodec.audio(o.getValue("audio").toString()),
                 o.array("sources",100).map{source->val s=source.jsonObject;TrackSource(s.str("uri"),SourceKind.valueOf(s.str("kind")),ContentStamp(s.num("size"),s["modified"]?.takeUnless{it==JsonNull}?.jsonPrimitive?.long,s.opt("sha")),s.opt("folder")?.let(::uuid))},
@@ -134,8 +137,9 @@ object BackupArchive {
         val extras=r.getValue("extras").jsonObject.map{TrackId(uuid(it.key)) to LibraryExtras.decode(it.value.toString())}.toMap()
         val resumes=r.array("resumes",100000).map{vItem->val o=vItem.jsonObject;ResumeRow(o.str("track"),o.num("position"),o.flag("completed"),o.num("updated"))}
         val folders=r.array("folders",10000).map{vItem->val o=vItem.jsonObject;FolderGrant(uuid(o.str("id")),o.str("uri"),o.num("flags").toInt(),o.num("granted"))}
+        val playCounts=if(v>=4L)r.array("playCounts",100000).map{vItem->val o=vItem.jsonObject;PlayCountRow(o.str("track"),o.num("plays"),o.num("last"))} else emptyList()
         val p=r.getValue("preferences").jsonObject
-        return AppBackup(tracks,playlists,lyrics,selections,extras,resumes,folders,r["session"]?.takeUnless{it==JsonNull}?.let{SessionCodec.decode(it.toString())},PreferenceCodec.decode(p.toString()),version=v.toInt()).also(::validate)
+        return AppBackup(tracks,playlists,lyrics,selections,extras,resumes,folders,r["session"]?.takeUnless{it==JsonNull}?.let{SessionCodec.decode(it.toString())},PreferenceCodec.decode(p.toString()),playCounts,v.toInt()).also(::validate)
     }
 
     fun write(bundle: BackupBundle, output: OutputStream) {
@@ -144,7 +148,7 @@ object BackupArchive {
         for((name,bytes) in bundle.assets){require(assetName(name)&&bytes.size<=MAX_ASSET&&name=="art/${sha(bytes)}.img"){"Invalid artwork asset"};files[name]=bytes;total+=bytes.size;require(total<=MAX_TOTAL){"Backup exceeds 32 MiB"}}
         val references=artworkReferences(bundle.state)
         require(references==bundle.assets.keys){"Artwork assets do not match saved overrides"}
-        val manifest=buildJsonObject{put("format","local-music-backup");put("version",3);put("entries",JsonArray(files.map{(name,bytes)->buildJsonObject{put("name",name);put("length",bytes.size);put("sha256",sha(bytes))}}))}.toString().toByteArray(Charsets.UTF_8)
+        val manifest=buildJsonObject{put("format","local-music-backup");put("version",4);put("entries",JsonArray(files.map{(name,bytes)->buildJsonObject{put("name",name);put("length",bytes.size);put("sha256",sha(bytes))}}))}.toString().toByteArray(Charsets.UTF_8)
         ZipOutputStream(output).use{zip->for((name,bytes) in linkedMapOf("manifest.json" to manifest)+files){zip.putNextEntry(ZipEntry(name));zip.write(bytes);zip.closeEntry()}}
     }
     private fun limited(input:InputStream,max:Int):ByteArray {
@@ -175,7 +179,7 @@ object BackupArchive {
         require(files.size==u16(10)){"Archive entry count mismatch"}
         val manifest=json(requireNotNull(files.remove("manifest.json")){"Backup manifest missing"})
         require(files.values.sumOf { it.size.toLong() } <= MAX_TOTAL) { "Backup payload exceeds 32 MiB" }
-        require(manifest.str("format")=="local-music-backup"&&manifest.num("version") in 1L..3L){"Unsupported backup format/version"}
+        require(manifest.str("format")=="local-music-backup"&&manifest.num("version") in 1L..4L){"Unsupported backup format/version"}
         val listed=manifest.array("entries",2001).map{it.jsonObject};require(listed.map{it.str("name")}.toSet()==files.keys&&listed.size==files.size){"Manifest entry mismatch"}
         listed.forEach{entry->val bytes=files.getValue(entry.str("name"));require(entry.num("length")==bytes.size.toLong()&&entry.str("sha256")==sha(bytes)){"Backup checksum mismatch"}}
         val data=requireNotNull(files.remove("data.json")){"Backup data missing"}
