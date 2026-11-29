@@ -12,7 +12,8 @@ import kotlinx.coroutines.Dispatchers
 
 @Database(entities = [TrackRow::class, SourceRow::class, PlaylistRow::class, PlaylistEntryRow::class,
     FavoriteRow::class, LyricsRow::class, LyricsSelectionRow::class, SessionRow::class,
-    SessionProblemRow::class, ResumeRow::class, FolderGrantRow::class, LibraryExtraRow::class, FileEditRow::class, PlayCountRow::class], version = 6, exportSchema = true)
+    SessionProblemRow::class, ResumeRow::class, FolderGrantRow::class, LibraryExtraRow::class, FileEditRow::class, PlayCountRow::class,
+    DiscoveryArtistRow::class, DiscoveryResultRow::class, NotInterestedRow::class], version = 7, exportSchema = true)
 @ConstructedBy(PlayerDatabaseConstructor::class)
 abstract class PlayerDatabase : RoomDatabase() { abstract fun records(): PlayerDao }
 
@@ -22,6 +23,14 @@ expect object PlayerDatabaseConstructor : RoomDatabaseConstructor<PlayerDatabase
 }
 
 object PlayerMigrations {
+    /** Adds only the three discovery tables; every existing table and row is left as it is. */
+    val from6To7 = object : Migration(6, 7) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("CREATE TABLE IF NOT EXISTS `discovery_artist` (`artistKey` TEXT NOT NULL, `channelId` TEXT NOT NULL, `name` TEXT NOT NULL, `photoUrl` TEXT, `chosen` INTEGER NOT NULL, `matchedAtMs` INTEGER NOT NULL, PRIMARY KEY(`artistKey`))")
+            connection.execSQL("CREATE TABLE IF NOT EXISTS `discovery_result` (`artistKey` TEXT NOT NULL, `channelId` TEXT NOT NULL, `payload` TEXT NOT NULL, `fetchedAtMs` INTEGER NOT NULL, PRIMARY KEY(`artistKey`))")
+            connection.execSQL("CREATE TABLE IF NOT EXISTS `discovery_not_interested` (`channelId` TEXT NOT NULL, `name` TEXT NOT NULL, `addedAtMs` INTEGER NOT NULL, PRIMARY KEY(`channelId`))")
+        }
+    }
     /** Adds only the new play_count table; every existing table and row is left as it is. */
     val from5To6 = object : Migration(5, 6) {
         override fun migrate(connection: SQLiteConnection) {
@@ -55,4 +64,4 @@ object PlayerMigrations {
 
 fun RoomDatabase.Builder<PlayerDatabase>.configured(): PlayerDatabase =
     setDriver(BundledSQLiteDriver()).setQueryCoroutineContext(Dispatchers.IO)
-        .addMigrations(PlayerMigrations.from1To2, PlayerMigrations.from2To3, PlayerMigrations.from3To4, PlayerMigrations.from4To5, PlayerMigrations.from5To6).build()
+        .addMigrations(PlayerMigrations.from1To2, PlayerMigrations.from2To3, PlayerMigrations.from3To4, PlayerMigrations.from4To5, PlayerMigrations.from5To6, PlayerMigrations.from6To7).build()

@@ -15,4 +15,7 @@ internal interface SoulseekTab {
     fun Content(downloadsRequest: Int, openInLibrary: (TrackId) -> Unit)
 
     fun setVisible(visible: Boolean)
+
+    /** Opens Search with [query] filled in. It does not search: the user may need to go online first. */
+    fun search(query: String)
 }

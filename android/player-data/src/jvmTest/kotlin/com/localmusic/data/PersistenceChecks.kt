@@ -333,7 +333,61 @@ private suspend fun migrationFrom5(path: Path) {
     expect(repo.playCount(t.id) == 2L && repo.playCounts().single() == PlayCountRow(key, 2, 20), "Play count and last play time survive disk reopen")
     db.close()
     BundledSQLiteDriver().open(path.toString()).use { connection ->
-        connection.prepare("PRAGMA user_version").use { s -> s.step(); expect(s.getLong(0) == 6L, "Migrated database is version 6") }
+        connection.prepare("PRAGMA user_version").use { s -> s.step(); expect(s.getLong(0) == 7L, "Installed v5 database migrates to version 7") }
+    }
+}
+
+private suspend fun migrationFrom6(path: Path) {
+    val old = Room.databaseBuilder<LegacyDatabaseV6>(name = path.toString(), factory = { LegacyDatabaseV6_Impl() })
+        .setDriver(BundledSQLiteDriver()).build()
+    val t = track(1); val key = t.id.value.toString(); val seed = old.seed()
+    seed.track(TrackRow(key, ModelCodec.tags(t.tags), ModelCodec.audio(t.audio), t.availability.name, t.addedAtMs))
+    seed.source(SourceRow(UUID.randomUUID().toString(), key, "content://installed-v6", "DOCUMENT", 1024, 1, null, null))
+    val pid = PlaylistId.new(); seed.playlist(PlaylistRow(pid.value.toString(), "v6 playlist", "/private/cover.jpg", "v6 description"))
+    for (rank in 0..1) seed.entry(PlaylistEntryRow(UUID.randomUUID().toString(), pid.value.toString(), key, rank.toLong()))
+    seed.favorite(FavoriteRow(key))
+    val q = ListeningQueue().apply { start(listOf(t.id, t.id), 1); updatePosition(42000) }
+    val payload = SessionCodec.encode(q.snapshot())
+    seed.session(SessionRow("current", 1, payload, digest(payload), 1))
+    seed.resume(ResumeRow(key, 42000, false, 1))
+    old.close()
+    raw(path, "INSERT INTO play_count(trackId,plays,lastPlayedAtMs) VALUES('$key',7,123)")
+    val frozen = Json.parseToJsonElement(Files.readString(Path.of("schemas", "com.localmusic.data.PlayerDatabase", "6.json")))
+        .jsonObject.getValue("database").jsonObject.getValue("identityHash").jsonPrimitive.content
+    BundledSQLiteDriver().open(path.toString()).use { connection ->
+        connection.prepare("SELECT identity_hash FROM room_master_table").use { s -> s.step(); expect(s.getText(0) == frozen, "v6 fixture matches the frozen installed v6 schema") }
+    }
+    var db = openPlayerDatabase(path.toString()); var repo = PlayerRepository(db)
+    expect(repo.track(t.id) == t.copy(sources = listOf(TrackSource("content://installed-v6", SourceKind.DOCUMENT, ContentStamp(1024, 1))), favorite = true),
+        "Installed v6 song, source and favorite survive v7 migration")
+    val playlist = repo.playlist(pid)
+    expect(playlist?.first == Playlist(pid, "v6 playlist", "/private/cover.jpg", "v6 description") && playlist.second.size == 2,
+        "Installed v6 playlist keeps name, cover, description and duplicate entries")
+    val restored = repo.loadSession() as SessionLoad.Restored
+    expect(restored.queue.snapshot() == q.snapshot() && !restored.queue.isPlaying, "Installed v6 queue restores paused after migration")
+    expect(repo.continuePosition(t.id) == 42000L, "Installed v6 resume position survives migration")
+    expect(repo.playCounts() == listOf(PlayCountRow(key, 7, 123)), "Installed v6 play count survives migration")
+    expect(repo.discoveryMatch("mira") == null && repo.discoveryResult("mira", 0) == null && repo.notInterested().isEmpty(), "Migration starts discovery empty")
+    val page = DiscoveryPage(OnlineArtist("UCaaaaaaaaaaaaaaaaaaaaaa", "Mira", "https://lh3.googleusercontent.com/p=w240-h240"),
+        listOf(OnlineSong("zFYEYRcjK2g", "Song", "Album")), listOf(OnlineRelease("MPREb_1", "Album", ReleaseKind.EP, "2021")),
+        listOf(OnlineArtist("UCbbbbbbbbbbbbbbbbbbbbbb", "Guest", null)))
+    val day = 24L * 60 * 60 * 1000
+    repo.saveDiscoveryMatch(DiscoveryArtistRow("mira", page.artist.id, "Mira", page.artist.photoUrl, true, 10))
+    repo.saveDiscoveryResult("mira", page, 1000)
+    repo.markNotInterested(NotInterestedRow("UCbbbbbbbbbbbbbbbbbbbbbb", "Guest", 20))
+    db.close()
+    db = openPlayerDatabase(path.toString()); repo = PlayerRepository(db)
+    expect(repo.discoveryMatch("mira") == DiscoveryArtistRow("mira", page.artist.id, "Mira", page.artist.photoUrl, true, 10), "Chosen artist survives disk reopen")
+    expect(repo.discoveryResult("mira", 1000 + 7 * day - 1) == SavedDiscovery(page, 1000), "Saved results survive disk reopen and show for 7 days")
+    expect(repo.notInterested() == listOf(NotInterestedRow("UCbbbbbbbbbbbbbbbbbbbbbb", "Guest", 20)), "Not interested list survives disk reopen")
+    repo.saveDiscoveryMatch(DiscoveryArtistRow("mira", "UCcccccccccccccccccccccc", "Mira Other", null, true, 30))
+    expect(repo.discoveryResult("mira", 2000) == null, "Results saved for a different YouTube artist are not shown")
+    repo.saveDiscoveryMatch(DiscoveryArtistRow("mira", page.artist.id, "Mira", page.artist.photoUrl, true, 40))
+    expect(repo.discoveryResult("mira", 1000 + 7 * day) == null, "Results older than 7 days are dropped")
+    expect(repo.discoveryResult("mira", 2000) == null, "A dropped result stays gone")
+    db.close()
+    BundledSQLiteDriver().open(path.toString()).use { connection ->
+        connection.prepare("PRAGMA user_version").use { s -> s.step(); expect(s.getLong(0) == 7L, "Migrated database is version 7") }
     }
 }
 
@@ -353,10 +407,10 @@ fun main() = runBlocking {
     try {
         libraryReadChecks(directory.resolve("library-read.db"))
         removalChecks(directory.resolve("removal.db"))
-        enrichmentChecks(); audioCodecChecks(); providerChecks(); codecChecks(); backupArchiveChecks(); backupRepositoryChecks(directory.resolve("backup.db")); persistence(directory.resolve("library.db")); recovery(directory.resolve("recovery.db"))
+        enrichmentChecks(); youTubeMusicChecks(); audioCodecChecks(); providerChecks(); codecChecks(); backupArchiveChecks(); backupRepositoryChecks(directory.resolve("backup.db")); persistence(directory.resolve("library.db")); recovery(directory.resolve("recovery.db"))
         versions(directory.resolve("versions.db")); migration(directory.resolve("migration.db"))
         playlistOperations(directory.resolve("playlists.db"))
-        migrationFrom2(directory.resolve("from-installed-v2.db")); migrationFrom5(directory.resolve("from-installed-v5.db")); invalidDatabase(directory.resolve("invalid.db"))
+        migrationFrom2(directory.resolve("from-installed-v2.db")); migrationFrom5(directory.resolve("from-installed-v5.db")); migrationFrom6(directory.resolve("from-installed-v6.db")); invalidDatabase(directory.resolve("invalid.db"))
         println("Room persistence checks passed: $checks assertions using real disk SQLite and generated Room DAOs.")
     } catch (t: Throwable) {
         primary = t

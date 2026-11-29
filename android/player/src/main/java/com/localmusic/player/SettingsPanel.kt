@@ -21,7 +21,7 @@ import com.localmusic.core.ThemeStyles
 fun SettingsPanel(library: LibraryState, preferences: MusicPreferences, ready: Boolean,
     backupUi: BackupUiState, actions: FeatureActions, send: (String, Bundle) -> Unit,
     audio: () -> Unit, widgets: () -> Unit, scan: () -> Unit, notifications: () -> Unit,
-    report: () -> Unit, licenses: () -> Unit, openEdit: (String) -> Unit,
+    report: () -> Unit, licenses: () -> Unit, openEdit: (String) -> Unit, discovery: OnlineDiscovery?,
     extraSettings: @Composable () -> Unit = {}) {
     var removedSongs by remember{mutableStateOf(false)}
     if(removedSongs)RemovedSongsDialog(library,ready,send){removedSongs=false}
@@ -95,6 +95,12 @@ fun SettingsPanel(library: LibraryState, preferences: MusicPreferences, ready: B
                 })
             }
             if (library.message.isNotBlank()) Text(library.message, style = MaterialTheme.typography.bodySmall)
+        }
+        SettingsCard("Online discovery") {
+            SettingSwitch("Online discovery (YouTube Music)", discovery?.enabled == true, ready && discovery != null) { discovery?.turn(it) }
+            Text("Artist pages then show similar artists, and albums and top songs you don't have, from YouTube Music. " +
+                "Sent to YouTube: artist names and the song or album titles you tap. Never your file names, folders or listening history.",
+                style = MaterialTheme.typography.bodySmall)
         }
         extraSettings()
         SettingsCard("Backup & restore") {

@@ -59,4 +59,12 @@ interface PlayerDao {
     @Query("SELECT * FROM play_count WHERE trackId=:id") suspend fun playCount(id: String): PlayCountRow?
     @Query("SELECT * FROM play_count ORDER BY trackId") suspend fun allPlayCounts(): List<PlayCountRow>
     @Query("DELETE FROM play_count WHERE trackId=:id") suspend fun deletePlayCount(id: String)
+    @Upsert suspend fun putDiscoveryArtist(row: DiscoveryArtistRow)
+    @Query("SELECT * FROM discovery_artist WHERE artistKey=:key") suspend fun discoveryArtist(key: String): DiscoveryArtistRow?
+    @Query("SELECT * FROM discovery_artist WHERE chosen=1 ORDER BY artistKey") suspend fun chosenDiscoveryArtists(): List<DiscoveryArtistRow>
+    @Upsert suspend fun putDiscoveryResult(row: DiscoveryResultRow)
+    @Query("SELECT * FROM discovery_result WHERE artistKey=:key") suspend fun discoveryResult(key: String): DiscoveryResultRow?
+    @Query("DELETE FROM discovery_result WHERE fetchedAtMs<=:beforeMs") suspend fun deleteDiscoveryResults(beforeMs: Long)
+    @Upsert suspend fun putNotInterested(row: NotInterestedRow)
+    @Query("SELECT * FROM discovery_not_interested ORDER BY addedAtMs,channelId") suspend fun notInterested(): List<NotInterestedRow>
 }

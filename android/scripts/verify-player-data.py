@@ -28,4 +28,9 @@ v6_tables = {t['tableName']: t for t in v6['entities']}
 assert v5['version'] == 5 and v6['version'] == 6
 assert v6_tables.keys() - v5_tables.keys() == {'play_count'} and v5_tables.keys() <= v6_tables.keys()
 assert all(v6_tables[name] == table for name, table in v5_tables.items()), 'v6 changed an installed v5 table'
-print('PASS: 5 frozen schema hashes; v1/v2 tables unchanged; v3 adds only library_extra and file_edit; installed-v2 fixture matches; v6 adds only play_count.')
+v7 = json.loads((root / 'schemas/com.localmusic.data.PlayerDatabase/7.json').read_text())['database']
+v7_tables = {t['tableName']: t for t in v7['entities']}
+assert v7['version'] == 7
+assert v7_tables.keys() - v6_tables.keys() == {'discovery_artist', 'discovery_result', 'discovery_not_interested'} and v6_tables.keys() <= v7_tables.keys()
+assert all(v7_tables[name] == table for name, table in v6_tables.items()), 'v7 changed an installed v6 table'
+print('PASS: 6 frozen schema hashes; v1/v2 tables unchanged; v3 adds only library_extra and file_edit; installed-v2 fixture matches; v6 adds only play_count; v7 adds only discovery_artist, discovery_result and discovery_not_interested.')

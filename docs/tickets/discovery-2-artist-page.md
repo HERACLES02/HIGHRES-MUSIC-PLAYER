@@ -9,15 +9,15 @@ From an artist you already have, you want to find similar artists, the albums an
 ## What to build
 
 1. **The switch.** Settings → **"Online discovery (YouTube Music)"**, off by default, with text saying what is sent (artist names and titles you tap; never files, folders or listening history). While it's off, nothing in this ticket makes a request and the new artist-page sections are hidden.
-2. **YouTube Music client (`player-data`, `sharedMain`).** Follow `EnrichmentClient`'s rules: HTTPS, host allowlist (`music.youtube.com` only), size limits, a cooldown when the service says it's busy, phone locale for language and region. Three operations:
+2. **YouTube Music client (`player-data`, `sharedMain`).** Follow `EnrichmentClient`'s rules: HTTPS, host allowlist (`music.youtube.com` for lookups; artist photos come from YouTube's image hosts `lh3.googleusercontent.com`, `yt3.googleusercontent.com` and `yt3.ggpht.com`, allowed for photo downloads only), size limits, a cooldown when the service says it's busy, phone locale for language and region. Three operations:
    - search artists by name (returns name, channel ID, photo);
    - load an artist page (top songs, albums, singles/EPs, "Fans might also like");
-   - load the full album list when the artist page only shows the first few.
+   - load the full album list, and the full single/EP list, when the artist page only shows the first few (EPs are often only in the full list).
    Check the current request and response shapes against AsterTune's `innertube` module before coding (see `docs/astertune-1.0.8-youtube-music-and-downloads.md`). Save trimmed real responses as test fixtures and parse them in JVM checks. When a response no longer matches, the client returns a clear "YouTube lookups aren't working right now" error, never a crash.
 3. **Matching rules (pure, `player-core`, with `*Checks()` written first).**
    - Artist and song names: ignore case, a leading "The", "feat." credits.
    - Albums: also ignore edition words ("Remastered", "Deluxe", "Expanded", "Anniversary", bracketed years). Different editions count as the same album.
-   - Releases: keep albums and EPs. Drop singles and compilations.
+   - Releases: keep albums and EPs. Drop singles. (YouTube Music doesn't label compilations, so they appear among albums.)
    - Top songs: up to 5 that aren't in the library.
 4. **Storage (`player-data`).** Room 6 → 7 with migration, frozen schema and JVM checks:
    - the matched YouTube artist per library artist, and whether the user chose it ("Wrong artist?");

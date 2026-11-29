@@ -29,10 +29,11 @@ internal fun FixtureSearch(
     onOptions: (PeerSearchOptions) -> Unit = {},
     onFolderOpened: suspend () -> Unit = {},
     download: ((FixtureTrack) -> Unit)? = null,
+    handoff: Pair<Int, String>? = null,
 ) {
     val expanded = options != null
     val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
+    var query by remember(handoff) { mutableStateOf(handoff?.second.orEmpty()) }
     var results by remember { mutableStateOf(emptyList<FixtureTrack>()) }
     var listing by remember { mutableStateOf<List<FixtureTrack>?>(null) }
     var inspected by remember { mutableStateOf<List<FixtureTrack>?>(null) }

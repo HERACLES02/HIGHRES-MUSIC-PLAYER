@@ -618,7 +618,9 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
                             }, details = { details = it }, addToPlaylist = { openPlaylistPicker(listOf(it.id)) },
                             addCollectionToPlaylist = { openPlaylistPicker(it.map { track -> track.id }) },
                             album = { track -> category = "Albums"; group = LibraryBrowse.albumKey(track) },
-                            editTags = { editingIds = listOf(it.id.value.toString()) }) }
+                            editTags = { editingIds = listOf(it.id.value.toString()) }, discovery = store?.discovery,
+                            libraryArtists = remember(library.tracks) { library.tracks.flatMapTo(HashSet()) { it.tags.artists + listOfNotNull(it.tags.albumArtist) } },
+                            soulseekSearch = soulseek?.takeIf { soulseekEnabled }?.let { tab -> { query: String -> tab.search(query); mainScreen = "Soulseek"; screen = "Soulseek" } }) }
                     } else LazyColumn(Modifier.weight(1f).testTag("libraryList"), state = libraryScroll, contentPadding = PaddingValues(20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item(key = "search") {
@@ -1022,7 +1024,7 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
                         audio = { toolsReturn = "Settings"; screen = "Audio controls" },
                         widgets = { toolsReturn = "Settings"; screen = "Playback widget" },
                         scan = onScan, notifications = onNotifications, report = onExport,
-                        licenses = { licenses = true }, openEdit = { nativeBatch = it },
+                        licenses = { licenses = true }, openEdit = { nativeBatch = it }, discovery = store?.discovery,
                         extraSettings = { soulseek?.Settings() })
                 }
             }

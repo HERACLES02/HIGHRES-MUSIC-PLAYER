@@ -71,3 +71,16 @@ data class FileEditRow(@PrimaryKey val id: String, val batchId: String, val trac
 @Entity(tableName = "play_count", foreignKeys = [ForeignKey(entity = TrackRow::class,
     parentColumns = ["id"], childColumns = ["trackId"], onDelete = ForeignKey.RESTRICT)])
 data class PlayCountRow(@PrimaryKey val trackId: String, val plays: Long, val lastPlayedAtMs: Long)
+
+/** Added in v7: the YouTube Music artist matched to a library artist ([artistKey] is `ArtistProfile.key`). [chosen] means the user picked it with "Wrong artist?". */
+@Entity(tableName = "discovery_artist")
+data class DiscoveryArtistRow(@PrimaryKey val artistKey: String, val channelId: String, val name: String, val photoUrl: String?,
+    val chosen: Boolean, val matchedAtMs: Long)
+
+/** Added in v7: the last YouTube Music lookup for a library artist, shown for 7 days. Not backed up: it can be fetched again. */
+@Entity(tableName = "discovery_result")
+data class DiscoveryResultRow(@PrimaryKey val artistKey: String, val channelId: String, val payload: String, val fetchedAtMs: Long)
+
+/** Added in v7: suggested artists the user never wants to see again (Discover screen). */
+@Entity(tableName = "discovery_not_interested")
+data class NotInterestedRow(@PrimaryKey val channelId: String, val name: String, val addedAtMs: Long)

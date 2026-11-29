@@ -15,8 +15,8 @@ android {
         targetSdk = 35
         testInstrumentationRunner = "com.localmusic.player.AudioProcessorChecks"
         buildConfigField("boolean", "PUBLIC_SOULSEEK", publicSoulseek.toString())
-        versionCode = 58
-        versionName = if(experimentalDirectUsb)"0.15.0-direct-coverage" else "0.15.0"
+        versionCode = 59
+        versionName = if(experimentalDirectUsb)"0.15.1-direct-coverage" else "0.15.1"
         buildConfigField("boolean","DIRECT_USB_ENABLED",experimentalDirectUsb.toString())
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         externalNativeBuild { cmake {
