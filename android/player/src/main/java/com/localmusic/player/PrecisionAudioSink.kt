@@ -14,7 +14,9 @@ import com.localmusic.core.RateFit
 import java.nio.ByteBuffer
 
 /** EQ runs before Media3's float sink, keeping its trimming, mapping and clocking. When [fitRate] picks another
- * rate, a halfband converter runs after EQ (EQ stays at the source rate) and Media3 is configured at that rate.
+ * rate, a rate converter (halfband or polyphase) runs after EQ (EQ stays at the source rate) and Media3 is configured
+ * at that rate. Each buffer keeps its input timestamp; the converter's output count stays within one frame of
+ * input frames × rate ratio, with no drift, so Media3's position checks hold for non-integer ratios too.
  * All methods except published processor controls run on the playback thread. */
 internal class PrecisionAudioSink(sink:AudioSink,private val processor:MusicAudioProcessor,
     private val fitRate:(Format)->Int={it.sampleRate}):ForwardingAudioSink(sink) {

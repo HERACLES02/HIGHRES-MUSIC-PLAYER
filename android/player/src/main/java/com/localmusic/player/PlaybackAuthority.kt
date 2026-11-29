@@ -689,7 +689,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
                 .put("appResampling",outputProviders[engine]?.appResample?.let{JSONObject().put("fromHz",it.fromHz).put("toHz",it.toHz).put("description",RateFit.describe(it))}?:JSONObject.NULL)
                 .put("pcm",processors[engine]?.lastPcm?.let{JSONObject().put("sampleRateHz",it.sampleRateHz).put("channelCount",it.channelCount)
                     .put("inputEncoding",it.inputEncoding).put("outputEncoding",it.outputEncoding)}?:JSONObject.NULL)
-                .put("limits","Normal decoded PCM: Double EQ/ReplayGain, then (when appResampling is set) a Double halfband FIR at an integer ratio, then float PCM into Media3. Float has about 24 significant binary bits, not 32-bit integer precision. Android may resample or change precision; no physical DAC or bit-perfect measurement."))
+                .put("limits","Normal decoded PCM: Double EQ/ReplayGain, then (when appResampling is set) a Double halfband FIR at an integer ratio or a Double polyphase FIR from the 44.1 kHz family to 96 kHz, then float PCM into Media3. Float has about 24 significant binary bits, not 32-bit integer precision. Android may resample or change precision; no physical DAC or bit-perfect measurement."))
             .put("buffering",JSONObject().put("startAndSeekPrefillMs",START_BUFFER_MS)
                 .put("starvationRecoveryPrefillMs",DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
                 .put("limits","Prefill is media duration, not a guaranteed wall-clock seek latency. State events do not measure the time sound reaches the listener."))

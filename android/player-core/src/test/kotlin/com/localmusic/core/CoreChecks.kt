@@ -412,6 +412,7 @@ private fun signalBadgeChecks() {
     same(SignalBadge.route(null, direct = false), null)
     same(SignalBadge.route(usb96, direct = true), null)
     same(SignalBadge.route(usb96.copy(appResample = AppResample(192000, 96000)), direct = false), "96 kHz (app) → Android float · USB")
+    same(SignalBadge.route(usb96.copy(appResample = AppResample(44100, 96000)), direct = false), "96 kHz (app) → Android float · USB")
     same(SignalBadge.route(OutputFacts(OutputRoute.ANDROID_MIXER, device = OutputDeviceKind.USB, appResample = AppResample(192000, 96000)), direct = false),
         "96 kHz (app) → Android mixer · USB")
     same(SignalBadge.route(OutputFacts(OutputRoute.ANDROID_ACCEPTED, 96000, PcmTargetEncoding.PCM_FLOAT, OutputDeviceKind.USB,
