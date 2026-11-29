@@ -225,7 +225,11 @@ class LocalAudioOutputProvider(
         }
         if (isLegacyUsb && manager.activeDecision.isUsbActive) {
             val usbTrack = (baseOutput as? AudioTrackAudioOutput)?.audioTrack
-            if (usbTrack != null && !usbTrack.setPreferredDevice(decision.targetUsbDevice)) {
+            // Android 11 rebuilds the track whenever its selected device changes, even to the device it already plays
+            // to. On the single direct USB output that rebuild collides with the old track and the DAC output opens
+            // twice (audible click at Play), so a track the policy already routed to the DAC is left as it is.
+            val alreadyRouted = usbTrack?.routedDevice?.id == decision.targetUsbDevice?.id
+            if (usbTrack != null && !alreadyRouted && !usbTrack.setPreferredDevice(decision.targetUsbDevice)) {
                 rememberTrack(usbTrack)
                 baseOutput.release()
                 baseOutput = openNormal("Device preference rejected by platform")
