@@ -141,6 +141,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
                 AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
                 AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO) }) pause("Output disconnected. Reconnect and press Play.")
             if(audioSettings.preferAndroidUsb&&devices.any{it.isSink&&(it.type==AudioDeviceInfo.TYPE_USB_DEVICE||it.type==AudioDeviceInfo.TYPE_USB_HEADSET)}){
+                outputProviders.values.forEach { it.releaseParkedOutput() }
                 routeManager.clearRouteOwned()
                 engine.stop()
             }

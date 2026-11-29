@@ -6,6 +6,9 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -19,9 +22,11 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioOutput
 import com.localmusic.core.AndroidUsbBufferRules
 import com.localmusic.core.AppResample
+import com.localmusic.core.OutputParking
 import com.localmusic.core.OutputRetirement
 import com.localmusic.core.PcmOutputConverter
 import com.localmusic.core.PcmOutputSession
+import com.localmusic.core.ParkedOutput
 import com.localmusic.core.PcmTargetEncoding
 import com.localmusic.core.RateFit
 import org.json.JSONObject
@@ -208,7 +213,11 @@ class LocalAudioOutputProvider(
             return baseProvider.getAudioOutput(outputConfig)
         }
 
-        var baseOutput = try {
+        val usbDeviceId = if (decision.isUsbActive) decision.targetUsbDevice?.id else null
+        val parkedTrack = takeParked(openedConfig, usbDeviceId)
+        // A fresh AudioTrackAudioOutput gives Media3 a new position tracker and written-byte count on the reused track.
+        // The parked track still carries its first output's routing listener, so this one passes none.
+        var baseOutput = if (parkedTrack != null) AudioTrackAudioOutput(parkedTrack, openedConfig, null, MAX_PLAYBACK_SPEED, clock) else try {
             baseProvider.getAudioOutput(openedConfig)
         } catch (e: AudioOutputProvider.InitializationException) {
             if (!manager.activeDecision.isUsbActive) throw e
@@ -243,22 +252,90 @@ class LocalAudioOutputProvider(
             )
         }
 
+        val usbOutput = if (manager.activeDecision.isUsbActive) {
+            ParkingAudioOutput(baseOutput, track, openedConfig, usbDeviceId) { manager.releaseOutput(token) }
+        } else null
         return when {
             openedConfig.encoding != outputConfig.encoding -> ConvertingAudioOutput(
-                delegate = baseOutput,
+                delegate = usbOutput ?: baseOutput,
                 session = PcmOutputSession(pcmConverter, channelCount = 2, targetEncoding = targetEncoding),
-                onRelease = { manager.releaseOutput(token) }
+                onRelease = if (usbOutput == null) ({ manager.releaseOutput(token) }) else null
             )
-            manager.activeDecision.isUsbActive -> object : ForwardingAudioOutput(baseOutput) {
-                override fun release() {
-                    try {
-                        super.release()
-                    } finally {
-                        manager.releaseOutput(token)
-                    }
-                }
-            }
+            usbOutput != null -> usbOutput
             else -> baseOutput
+        }
+    }
+
+    private companion object {
+        /** One slot for every deck: the direct USB output takes one client, so a second parked track is never kept. */
+        val parkLock = Any()
+        var slot: Slot? = null
+        /** AudioTrackAudioOutputProvider.Builder's default, which [baseProvider] uses. */
+        const val MAX_PLAYBACK_SPEED = 8f
+    }
+
+    private class Slot(val rule: ParkedOutput<AudioOutputProvider.OutputConfig>, val track: AudioTrack, val releaseRoute: () -> Unit)
+
+    /** Reuses this provider's parked track for [config], or frees any parked track (any deck) before a new one opens. */
+    private fun takeParked(config: AudioOutputProvider.OutputConfig, usbDeviceId: Int?): AudioTrack? {
+        synchronized(parkLock) {
+            val s = slot ?: return null
+            if (OutputParking.onOpen(s.rule, this, config, usbDeviceId, s.track.state == AudioTrack.STATE_INITIALIZED,
+                    SystemClock.uptimeMillis()) == OutputParking.Open.REUSE) { slot = null; return s.track }
+        }
+        dropParked()
+        return null
+    }
+
+    private fun park(track: AudioTrack, config: AudioOutputProvider.OutputConfig, usbDeviceId: Int?, releaseRoute: () -> Unit): Boolean {
+        val connected = usbDeviceId != null && routeManager.router.getConnectedUsbOutputs().any { it.id == usbDeviceId }
+        if (!OutputParking.shouldPark(usbActive = true, connected, track.state == AudioTrack.STATE_INITIALIZED)) return false
+        try { track.pause(); track.flush() } catch (_: IllegalStateException) { return false }
+        dropParked()
+        synchronized(parkLock) { slot = Slot(ParkedOutput(config, usbDeviceId!!, this, SystemClock.uptimeMillis()), track, releaseRoute) }
+        Handler(Looper.myLooper() ?: Looper.getMainLooper()).postDelayed({
+            dropParked { OutputParking.expired(it.rule, SystemClock.uptimeMillis()) }
+        }, OutputParking.HOLD_MS)
+        return true
+    }
+
+    /** The USB DAC went away: free any parked track now instead of at the next open or the hold timeout. */
+    fun releaseParkedOutput() = dropParked()
+
+    /** Releases the parked track synchronously, so the next track never overlaps it on the single direct output. */
+    private fun dropParked(only: (Slot) -> Boolean = { true }) {
+        // The track goes inside the lock; the route release takes the route manager's lock, so it runs after.
+        val dropped = synchronized(parkLock) {
+            slot?.takeIf(only)?.also { slot = null; try { it.track.release() } catch (_: Exception) {} }
+        } ?: return
+        dropped.releaseRoute()
+    }
+
+    /** A USB-active output. When Media3 releases it, its track is parked for the next open instead of freed. */
+    private inner class ParkingAudioOutput(
+        private val base: AudioOutput,
+        private val track: AudioTrack?,
+        private val config: AudioOutputProvider.OutputConfig,
+        private val usbDeviceId: Int?,
+        private val releaseRoute: () -> Unit
+    ) : ForwardingAudioOutput(base) {
+        private val listeners = ArrayList<AudioOutput.Listener>()
+        override fun addListener(listener: AudioOutput.Listener) { listeners += listener; super.addListener(listener) }
+        override fun removeListener(listener: AudioOutput.Listener) { listeners -= listener; super.removeListener(listener) }
+
+        override fun release() {
+            if (track != null && park(track, config, usbDeviceId, releaseRoute)) {
+                listeners.forEach(base::removeListener)
+                // DefaultAudioSink counts each release until onReleased arrives; Media3 posts it the same way.
+                val released = listeners.toList(); listeners.clear()
+                Handler(Looper.myLooper() ?: Looper.getMainLooper()).post { released.forEach { it.onReleased() } }
+                return
+            }
+            try {
+                super.release()
+            } finally {
+                releaseRoute()
+            }
         }
     }
 
@@ -270,11 +347,15 @@ class LocalAudioOutputProvider(
         baseProvider.removeListener(listener)
     }
 
+    private var clock: Clock = Clock.DEFAULT
+
     override fun setClock(clock: Clock) {
+        this.clock = clock
         baseProvider.setClock(clock)
     }
 
     override fun release() {
+        dropParked { it.rule.owner === this }
         baseProvider.release()
     }
 
