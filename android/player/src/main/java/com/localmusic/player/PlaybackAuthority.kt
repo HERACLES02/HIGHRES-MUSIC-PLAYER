@@ -15,6 +15,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.localmusic.core.*
 import com.localmusic.data.SessionLoad
 import kotlinx.coroutines.*
@@ -61,7 +65,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
             }
         }
         val output=LocalAudioOutputProvider(context, routeManager)
-        output.sourceBitDepthProvider = { current?.audio?.meaningfulBits }
+        output.sourceBitDepthProvider = { if (preview != null) null else current?.audio?.meaningfulBits }
         // Local files need less prefill after a seek than the generic one-second default.
         // Keep steady-state loading and starvation recovery unchanged.
         val loadControl=DefaultLoadControl.Builder().setBufferDurationsMs(
@@ -124,6 +128,10 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
     val sleep = SleepTimer { android.os.SystemClock.elapsedRealtime() }
     private val plays = PlayCounter()
     private var playEntry: EntryId? = null
+    /** A YouTube preview playing on [engine] in place of the user's song, which waits paused (position kept) in [queue]. */
+    private class ActivePreview(val stream: PreviewStream, val resumePlaying: Boolean)
+    private var preview: ActivePreview? = null
+    val previewing: PreviewStream? get() = preview?.stream
     val current: Track? get() = queue.current?.trackId?.let { id ->
         store?.state?.value?.let { state -> state.trackById[id]?.takeUnless { state.details[id]?.hidden==true } }
     }
@@ -157,8 +165,9 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
             if (destroyed) return
             if (!ready) { handler.postDelayed(this, 1000); return }
             if(!direct.selected){val playing=engine.isPlaying
-                badgeOutput=SignalBadge.remember(badgeOutput,queue.current?.trackId?.value?.toString().orEmpty(),playing,if(playing)routeManager.outputFacts().copy(appResample=outputProviders[engine]?.appResample)else null)}
+                badgeOutput=SignalBadge.remember(badgeOutput,if(preview!=null)PREVIEW_ID else queue.current?.trackId?.value?.toString().orEmpty(),playing,if(playing)routeManager.outputFacts().copy(appResample=outputProviders[engine]?.appResample)else null)}
             observePosition(); countPlay(); player.refresh(); changed()
+            if (preview != null && engine.currentPosition >= PreviewRules.LIMIT_MS) endPreview(PreviewEnd.TIME_UP)
             checkCrossfade()
             checkClippingState()
             val now = SystemClock.elapsedRealtime()
@@ -217,11 +226,13 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
                 }
                 if (state == Player.STATE_ENDED&&target===engine) {
                     val endedGeneration = generation
-                    handler.post { if (!destroyed && !retiringOutput && !direct.selected && target===engine&&endedGeneration==generation&&engine.playbackState==Player.STATE_ENDED) advance(true) }
+                    handler.post { if (!destroyed && !retiringOutput && !direct.selected && target===engine&&endedGeneration==generation&&engine.playbackState==Player.STATE_ENDED) {
+                        if (preview != null) endPreview(PreviewEnd.FINISHED) else advance(true) } }
                 }
             }
             override fun onPlayerError(cause: PlaybackException) {
-                if(target===engine)pause("Cannot play this file (${cause.errorCodeName}). Check permission, storage or file format; select another song or scan again.")
+                if(target===engine&&preview!=null){endPreview(PreviewEnd.FAILED);error=com.localmusic.data.YouTubeMusicClient.UNAVAILABLE;update()}
+                else if(target===engine)pause("Cannot play this file (${cause.errorCodeName}). Check permission, storage or file format; select another song or scan again.")
                 else if(target===standby){rejectedFade=standbyPlan?.next?.entry?.id;discardStandby();event("crossfade_preparation_failed")}
                 else if(target===fadingOut)finishFade()
             }
@@ -268,7 +279,8 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
         event(if (resume > 0) "explicit_continue" else "fresh_song_start")
     }
     fun play() {
-        if (!ready || current == null) return
+        if (!ready) return
+        if (current == null) { endPreview(PreviewEnd.PLAY_OWN); return }
         if(direct.selected) {
             if(current?.availability!=Availability.AVAILABLE || store?.isEditing(queue.current?.trackId)==true){direct.normal("Song unavailable for Direct output.");return}
             error=""
@@ -277,6 +289,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
             persist();update();return
         }
         if(retiringOutput)return
+        if (endPreview(PreviewEnd.PLAY_OWN)) return
         if (store?.isEditing(queue.current?.trackId) == true) { pause("File editing is in progress. Press Play after it finishes."); return }
         if (current?.sources?.all { it.kind == SourceKind.MEDIA_STORE } == true && context.checkSelfPermission(MusicStore.audioPermission()) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             pause("Music access was revoked. Allow access and scan again."); return
@@ -301,6 +314,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
             if(message.isNotBlank())direct.normal(message)else direct.play(false)
             return
         }
+        endPreview(PreviewEnd.PAUSED)
         seekDetails=null
         observePosition(); engine.pause(); queue.pause()
         finishFade()
@@ -310,6 +324,57 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
         persist(); update()
     }
     fun stop() { if(direct.selected){direct.normal();return};pause(); routeManager.clearRouteOwned(); engine.stop(); event("stop"); update() }
+    /**
+     * Plays [stream] on the same engine through the Normal path (EQ, USB routing), without crossfade. The user's song pauses first and
+     * its position stays in the queue, so a preview never enters the queue, history, play counts or the saved session.
+     */
+    fun startPreview(stream: PreviewStream) {
+        check(ready) { "The library is still opening." }
+        check(!direct.selected && !retiringOutput) { "Switch to Normal output to hear previews." }
+        require(PreviewRules.streamAllowed(stream.url)) { "The preview address is not on YouTube's servers." }
+        // A second preview replaces the first but keeps what the user's song was doing before either.
+        val resume = preview?.resumePlaying ?: run { observePosition(); queue.isPlaying }
+        seekDetails = null
+        finishFade(); discardStandby(); rejectedFade = null
+        generation++; lookahead = null; lookaheadToken = null
+        queue.pause(); persist()
+        seekIndexes.setPlaybackWindow(null)
+        deckTracks.remove(engine); configureDeck(engine, null)
+        preview = ActivePreview(stream, resume)
+        if (!takeFocus()) { val refused = error; endPreview(PreviewEnd.FAILED); error = refused; update(); return }
+        error = ""
+        val item = MediaItem.Builder().setMediaId(PREVIEW_ID).setUri(stream.url).setMediaMetadata(MediaMetadata.Builder()
+            .setTitle("Preview · ${stream.title}").setArtist(stream.artist).setIsPlayable(true).setIsBrowsable(false)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).setArtworkData(artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()).build()
+        val http = DefaultHttpDataSource.Factory().setConnectTimeoutMs(8000).setReadTimeoutMs(10000).setAllowCrossProtocolRedirects(false)
+        stream.userAgent?.let(http::setUserAgent)
+        engine.setMediaSource(ProgressiveMediaSource.Factory { YouTubeHostOnly(http.createDataSource()) }.createMediaSource(item))
+        engine.prepare(); engine.play()
+        event("preview_started", JSONObject().put("label", stream.label))
+        update()
+    }
+    fun closePreview() { endPreview(PreviewEnd.CLOSED) }
+    /** Puts the user's song back on the engine; returns false when no preview was playing. */
+    private fun endPreview(end: PreviewEnd): Boolean {
+        val active = preview ?: return false
+        preview = null
+        generation++
+        engine.stop(); engine.clearMediaItems()
+        event("preview_ended", JSONObject().put("reason", end.name))
+        val play = PreviewRules.resumePlaying(active.resumePlaying, end)
+        if (!play && focusHeld) { focusHeld = false; audio.abandonAudioFocusRequest(focus) }
+        val selection = queue.selection
+        if (selection == null) update() else load(selection, play)
+        return true
+    }
+    /** A redirect away from YouTube's stream servers is refused before any audio is read. */
+    private class YouTubeHostOnly(private val inner: DataSource) : DataSource by inner {
+        override fun open(dataSpec: DataSpec): Long {
+            val length = inner.open(dataSpec)
+            if (!PreviewRules.streamAllowed(inner.uri.toString())) { inner.close(); throw java.io.IOException("Preview redirected away from YouTube.") }
+            return length
+        }
+    }
     private var fileClosedForEdit: TrackId? = null
     fun closeForEdit(ids: Set<TrackId>) {
         require(!direct.selected && !retiringOutput){"Switch to Normal output before editing files."}
@@ -335,6 +400,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
             if(direct.seek(target)){queue.updatePosition(target);persist();update()}
             return
         }
+        endPreview(PreviewEnd.CLOSED)
         finishFade()
         val bound = current!!.audio.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
         val target = position.coerceIn(0, bound)
@@ -348,7 +414,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
         engine.currentMediaItem?.localConfiguration?.uri?.let { seekIndexes.noteSeek(it,"buffered_or_pending",target*1000) }
         engine.seekTo(target); queue.updatePosition(target); event("seek",details); persist(); update()
     }
-    fun previous() { if (!ready) return; observePosition(); val playing = queue.isPlaying; persist(); load(queue.previous(), playing) }
+    fun previous() { if (!ready) return; observePosition(); val playing = preview?.resumePlaying ?: queue.isPlaying; persist(); load(queue.previous(), playing) }
     fun advance(automatic: Boolean = false) {
         if (!ready) return
         observePosition()
@@ -359,7 +425,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
             event("sleep_timer_expired"); pause("Sleep timer finished at the end of this track.")
             return
         }
-        val playing = queue.isPlaying
+        val playing = preview?.resumePlaying ?: queue.isPlaying
         // Save the completed song before moving away, so Home never offers it as Continue.
         if (automatic) {
             val old = queue.snapshot()
@@ -372,6 +438,8 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
     private fun load(selection: Selection?, play: Boolean) {
         if(direct.selected){queue.pause();val start=play && takeFocus();if(direct.load(selection,start) && start)queue.play();persist();update();return}
         if(retiringOutput)return
+        // Loading the user's own song always replaces a preview on the engine.
+        if (preview != null) { preview = null; event("preview_ended") }
         seekDetails=null
         finishFade();discardStandby();rejectedFade=null
         if (selection == null) { seekIndexes.setPlaybackWindow(null); return }
@@ -464,10 +532,10 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
     private fun beginPlay() { playEntry = queue.current?.id; plays.begin(current?.audio?.durationMs, queue.positionMs, SystemClock.elapsedRealtime()) }
     /** Direct USB is outside play counting: while it is selected the counter only follows the position. */
     private fun countPlay() {
-        if (plays.observe(queue.positionMs, SystemClock.elapsedRealtime(), !direct.selected && engine.isPlaying))
+        if (plays.observe(queue.positionMs, SystemClock.elapsedRealtime(), !direct.selected && preview == null && engine.isPlaying))
             queue.current?.trackId?.let { store?.recordPlay(it) }
     }
-    private fun update() { if(!direct.selected && !retiringOutput){configureDeck(engine,queue.current?.trackId);refreshLookahead()};player.refresh();changed() }
+    private fun update() { if(!direct.selected && !retiringOutput && preview==null){configureDeck(engine,queue.current?.trackId);refreshLookahead()};player.refresh();changed() }
     fun libraryChanged() {
         if (!ready) return
         if (current?.availability == Availability.AVAILABLE && error in setOf(
@@ -479,7 +547,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
     /** Only the engine's next occurrence is prepared; the live queue is consumed at transition. */
     private fun refreshLookahead() {
         if(direct.selected || retiringOutput)return
-        if (reconciling || destroyed || !ready || fadingOut!=null) return
+        if (reconciling || destroyed || !ready || fadingOut!=null || preview!=null) return
         val snapshot = queue.snapshot()
         val plan = if (sleep.atTrackEnd() || fileClosedForEdit != null || engine.currentMediaItem?.mediaId != queue.current?.id?.value?.toString()) null
             else (lookahead?:standbyPlan)?.takeIf { it.matches(snapshot) } ?: GaplessPlanner.prepare(snapshot)
@@ -567,6 +635,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
         outputProviders.values.forEach{it.preferAndroidUsb=value.preferAndroidUsb;it.matchDacRate=value.matchDacRate}
         if(!value.preferAndroidUsb){routeManager.clearRouteOwned()}
         for((deck,id)in deckTracks)configureDeck(deck,id)
+        if(preview!=null)configureDeck(engine,null)
         if((routeChanged||fitChanged)&&ready&&fileClosedForEdit==null){
             reconciling=true
             try{seekDetails=null;reprepareForAudioRoute(engine)}finally{reconciling=false}
@@ -647,6 +716,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
         val pcm=processors[engine]?.lastPcm
         val status=when {
             !ready->"Opening library"
+            preview!=null->if(engine.playbackState==Player.STATE_BUFFERING)"Buffering preview" else "Playing preview"
             track==null->"No song selected"
             engine.playerError!=null->"Playback error"
             engine.playbackState==Player.STATE_BUFFERING->"Buffering"
@@ -659,7 +729,8 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
         return JSONObject().put("capturedAt",java.time.Instant.now().toString()).put("status",status)
             .put("preferAndroidUsb",audioSettings.preferAndroidUsb).put("eqEnabled",audioSettings.eqEnabled)
             .put("preset",audioSettings.preset.name).put("replayGain",audioSettings.replayGain.name)
-            .put("source",track?.let{JSONObject().put("title",it.tags.title).put("quality",PlaybackPresentation.quality(it.audio))
+            .put("source",preview?.stream?.let{JSONObject().put("title","Preview · ${it.title}").put("quality",it.label).put("channels",JSONObject.NULL)}
+                ?:track?.let{JSONObject().put("title",it.tags.title).put("quality",PlaybackPresentation.quality(it.audio))
                 .put("channels",it.audio.channels?:JSONObject.NULL)}?:JSONObject.NULL)
             .put("processing",pcm?.let{JSONObject().put("sampleRateHz",it.sampleRateHz).put("channelCount",it.channelCount)
                 .put("inputEncoding",it.inputEncoding).put("outputEncoding",it.outputEncoding)}?:JSONObject.NULL)
@@ -716,15 +787,17 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
         val snapshot = queue.snapshot()
         val presentation = PlaybackPresentation.position(snapshot)
         val json = JSONObject().put("ready", ready).put("position", queue.positionMs)
-            .put("duration", if(direct.selected)current?.audio?.durationMs?:0 else engine.duration.takeIf { it > 0 } ?: current?.audio?.durationMs ?: 0)
-            .put("playing", isPlaying).put("playWhenReady", playWhenReady)
+            .put("duration", if(direct.selected||preview!=null)current?.audio?.durationMs?:0 else engine.duration.takeIf { it > 0 } ?: current?.audio?.durationMs ?: 0)
+            // While a preview plays, the user's song shows as paused: its Play button ends the preview.
+            .put("playing", isPlaying && preview == null).put("playWhenReady", playWhenReady && preview == null)
+            .put("preview", preview?.stream?.let { JSONObject().put("videoId", it.videoId).put("title", it.title).put("label", it.label) } ?: JSONObject.NULL)
             .put("outputMode",if(direct.selected)"Direct USB" else "Normal").put("directUsbHardwareValidated",false)
             .put("error", listOf(persistenceWarning, error).filter { it.isNotBlank() }.joinToString("\n"))
             .put("currentId", queue.current?.trackId?.value?.toString().orEmpty())
             .put("collectionLabel", presentation.label)
             .put("collectionNumber", presentation.number ?: 0).put("collectionTotal", presentation.total ?: 0)
             .put("clipping", clippingActive)
-            .apply { badgeOutput?.takeIf { !direct.selected && it.trackId == queue.current?.trackId?.value?.toString() }?.facts?.let { f ->
+            .apply { badgeOutput?.takeIf { !direct.selected && it.trackId == (if (preview != null) PREVIEW_ID else queue.current?.trackId?.value?.toString()) }?.facts?.let { f ->
                 put("outputRoute", f.route.name).put("outputRateHz", f.acceptedRateHz)
                 f.acceptedEncoding?.let { put("outputEncoding", it.name) }; f.device?.let { put("outputDevice", it.name) }
                 f.appResample?.let { put("outputResampledFromHz", it.fromHz).put("outputResampledToHz", it.toHz) } } }
@@ -776,6 +849,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
     }
     companion object {
         private const val START_BUFFER_MS=100
+        private const val PREVIEW_ID="preview"
         fun id(raw:String)=TrackId(UUID.fromString(raw))
     }
 }

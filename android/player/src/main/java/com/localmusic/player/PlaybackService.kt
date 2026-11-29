@@ -103,6 +103,8 @@ class PlaybackService : MediaLibraryService() {
                     val result = Bundle()
                     when (command.customAction) {
                         OUTPUT_MODE -> {check(authority.requestOutput(args.getBoolean("direct"))){"Native Direct USB is unavailable in this beta."}}
+                        PREVIEW_START -> {check(YouTubePreviews.AVAILABLE){"Previews are not in this build."};authority.startPreview(PreviewStream.from(args))}
+                        PREVIEW_STOP -> authority.closePreview()
                         AUDIO_SETTINGS -> {val value=AudioCodec.settings(requireNotNull(args.getString("settings")));store.setAudio(value);authority.audioSettingsChanged(value)}
                         THEME_ACCENT -> store.setAccent(ThemeAccent.valueOf(requireNotNull(args.getString("accent"))))
                         CYBER_ACCENT -> store.setCyberAccent(CyberAccent.valueOf(requireNotNull(args.getString("accent"))))
@@ -469,7 +471,9 @@ class PlaybackService : MediaLibraryService() {
         const val SLEEP_END_TRACK = "com.localmusic.player.SLEEP_END_TRACK"
         const val SLEEP_CANCEL = "com.localmusic.player.SLEEP_CANCEL"
         const val OUTPUT_MODE="com.localmusic.player.OUTPUT_MODE"
-        val ACTIONS = setOf(OUTPUT_MODE,SONG_HIDE,SONG_RESTORE,SONG_DELETE_PREVIEW,SONG_DELETE,SONG_DELETE_CANCEL,QUEUE_PLAY,THEME_ACCENT,CYBER_ACCENT,AUDIO_INFO,AUDIO_SETTINGS,WIDGET_SETTINGS,WIDGET_CONTROL,ARTIST_SAVE,ARTIST_CLEAR,ARTIST_NOTE,ARTIST_PHOTO,COVER_SAVE,BACKUP_EXPORT, BACKUP_PREVIEW, BACKUP_RESTORE, BACKUP_CANCEL, START, NEXT, ADD, FAVORITE, SCAN, CANCEL_SCAN, CLEAR_ERROR, EXPORT, ADD_FOLDER, PREFERENCES, HOME_VIEW, ARTWORK_SIZE,
+        const val PREVIEW_START="com.localmusic.player.PREVIEW_START"
+        const val PREVIEW_STOP="com.localmusic.player.PREVIEW_STOP"
+        val ACTIONS = setOf(OUTPUT_MODE,PREVIEW_START,PREVIEW_STOP,SONG_HIDE,SONG_RESTORE,SONG_DELETE_PREVIEW,SONG_DELETE,SONG_DELETE_CANCEL,QUEUE_PLAY,THEME_ACCENT,CYBER_ACCENT,AUDIO_INFO,AUDIO_SETTINGS,WIDGET_SETTINGS,WIDGET_CONTROL,ARTIST_SAVE,ARTIST_CLEAR,ARTIST_NOTE,ARTIST_PHOTO,COVER_SAVE,BACKUP_EXPORT, BACKUP_PREVIEW, BACKUP_RESTORE, BACKUP_CANCEL, START, NEXT, ADD, FAVORITE, SCAN, CANCEL_SCAN, CLEAR_ERROR, EXPORT, ADD_FOLDER, PREFERENCES, HOME_VIEW, ARTWORK_SIZE,
             LYRICS_SAVE, LYRICS_SELECT, LYRICS_OFFSET, LYRICS_PROVIDER, APP_TAGS, APP_ART, PLAYLIST_ART, EDIT_PREPARE, EDIT_COMMIT, EDIT_DISCARD,
             EDIT_UNDO, EDIT_RECOVER, EDIT_RECOVERY_REVIEW, PLAYLIST_CREATE, PLAYLIST_IMPORT, PLAYLIST_RENAME, PLAYLIST_DELETE, PLAYLIST_ADD,
             PLAYLIST_REMOVE, PLAYLIST_MOVE, PLAYLIST_START, QUEUE_REMOVE, QUEUE_MOVE, QUEUE_CLEAR, SLEEP_SET, SLEEP_END_TRACK, SLEEP_CANCEL)

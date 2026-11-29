@@ -37,7 +37,8 @@ fun ArtworkCredits(detail:LibraryExtras?){
 @Composable
 fun ArtistPage(name:String,tracks:List<Track>,profile:ArtistProfile?,store:MusicStore?,ready:Boolean,ui:ListeningToolsUi,
     send:(String,Bundle)->Unit,play:(List<Track>,Int,Boolean)->Unit,details:(Track)->Unit,addToPlaylist:(Track)->Unit,album:(Track)->Unit,addCollectionToPlaylist:(List<Track>)->Unit,
-    editTags:((Track)->Unit)?=null,discovery:OnlineDiscovery?=null,libraryArtists:Collection<String> = emptyList(),soulseekSearch:((String)->Unit)?=null){
+    editTags:((Track)->Unit)?=null,discovery:OnlineDiscovery?=null,libraryArtists:Collection<String> = emptyList(),soulseekSearch:((String)->Unit)?=null,
+    previewing:PreviewShown?=null){
     val online=discovery?.takeIf{it.enabled}
     val scope=rememberCoroutineScope()
     var shown by remember(name){mutableStateOf<DiscoveryShown?>(null)}
@@ -93,7 +94,7 @@ fun ArtistPage(name:String,tracks:List<Track>,profile:ArtistProfile?,store:Music
             Text("Online searches run only when you request them. Saving a match does not edit your music tags.",style=MaterialTheme.typography.bodySmall)
         }
         if(online!=null)item(key="discovery"){DiscoverySection(name,tracks,libraryArtists,online,shown,lookupBusy,lookupError,soulseekSearch,
-            refresh={lookup{online.refresh(name)}},wrongArtist={choosing=true})}
+            refresh={lookup{online.refresh(name)}},wrongArtist={choosing=true},previewing=previewing,send=send)}
         item{HorizontalDivider();Text("Albums",style=MaterialTheme.typography.titleLarge)}
         items(albums.entries.toList(),key={it.key.toString()}){entry->val first=entry.value.first()
             CollectionRow(first.tags.album ?: "Unknown album", store?.artwork(first.id), entry.value.size, "Album", ready,
@@ -194,24 +195,51 @@ private fun DiscoveryPhoto(discovery:OnlineDiscovery,url:String?,name:String,mod
     CoverArt(path,name,modifier,contentScale=ContentScale.Crop)
 }
 
-/** One suggestion: [mark] says "In your library" or "New to you". */
+/** A preview button's state: [toggle] starts the preview, or closes it while [playing]. */
+private class PreviewButton(val playing:Boolean,val busy:Boolean,val label:String?,val toggle:()->Unit)
+
+/** One suggestion: [mark] says "In your library" or "New to you". [preview] exists only in the personal build. */
 @Composable
-private fun DiscoveryRow(title:String,mark:String,url:String,soulseek:(()->Unit)?){
+private fun DiscoveryRow(title:String,mark:String,url:String,soulseek:(()->Unit)?,preview:PreviewButton?=null,more:Pair<String,()->Unit>?=null){
     val handler=LocalUriHandler.current
     var open by remember(url){mutableStateOf(false)}
-    ListItem(headlineContent={MarqueeText(title)},supportingContent={Text(mark)},trailingContent={Box{
-        IconButton(onClick={open=true}){Icon(PlayerGlyph.More,"Options for $title")}
-        DropdownMenu(expanded=open,onDismissRequest={open=false}){
-            DropdownMenuItem(text={Text("Open in YouTube Music")},onClick={open=false;runCatching{handler.openUri(url)}})
-            if(soulseek!=null)DropdownMenuItem(text={Text("Search on Soulseek")},onClick={open=false;soulseek()})
+    ListItem(headlineContent={MarqueeText(title)},supportingContent={Text(preview?.label?.takeIf{preview.playing}?:mark)},trailingContent={Row(verticalAlignment=Alignment.CenterVertically){
+        if(preview!=null)IconButton(enabled=!preview.busy,onClick=preview.toggle){
+            if(preview.busy)CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
+            else Icon(if(preview.playing)PlayerGlyph.Close else PlayerGlyph.Play,if(preview.playing)"Close 30-second preview of $title" else "Play 30-second preview of $title")
+        }
+        Box{
+            IconButton(onClick={open=true}){Icon(PlayerGlyph.More,"Options for $title")}
+            DropdownMenu(expanded=open,onDismissRequest={open=false}){
+                DropdownMenuItem(text={Text("Open in YouTube Music")},onClick={open=false;runCatching{handler.openUri(url)}})
+                if(soulseek!=null)DropdownMenuItem(text={Text("Search on Soulseek")},onClick={open=false;soulseek()})
+                if(more!=null)DropdownMenuItem(text={Text(more.first)},onClick={open=false;more.second()})
+            }
         }
     }})
 }
 
 @Composable
 private fun DiscoverySection(name:String,tracks:List<Track>,libraryArtists:Collection<String>,discovery:OnlineDiscovery,shown:DiscoveryShown?,
-    busy:Boolean,error:String,soulseekSearch:((String)->Unit)?,refresh:()->Unit,wrongArtist:()->Unit){
+    busy:Boolean,error:String,soulseekSearch:((String)->Unit)?,refresh:()->Unit,wrongArtist:()->Unit,previewing:PreviewShown?,send:(String,Bundle)->Unit){
     val handler=LocalUriHandler.current
+    val scope=rememberCoroutineScope()
+    var previewBusy by remember(name){mutableStateOf<String?>(null)}
+    var previewError by remember(name){mutableStateOf("")}
+    // Album track lists are looked up when asked for and kept only while this page is open.
+    val albumTracks=remember(name){mutableStateMapOf<String,List<OnlineSong>>()}
+    var albumBusy by remember(name){mutableStateOf<String?>(null)}
+    fun previewButton(song:OnlineSong):PreviewButton?=if(!YouTubePreviews.AVAILABLE)null else PreviewButton(previewing?.videoId==song.id,previewBusy==song.id,previewing?.label){
+        if(previewing?.videoId==song.id)send(PlaybackService.PREVIEW_STOP,Bundle())
+        else if(previewBusy==null){previewBusy=song.id;previewError=""
+            scope.launch{try{send(PlaybackService.PREVIEW_START,discovery.preview(song,shown?.match?.name?:name).bundle())}
+                catch(e:CancellationException){throw e}catch(e:Exception){previewError=e.message?:YouTubeMusicClient.UNAVAILABLE}finally{previewBusy=null}}}
+    }
+    fun showTracks(id:String){
+        if(albumBusy!=null)return
+        albumBusy=id;previewError=""
+        scope.launch{try{albumTracks[id]=discovery.albumTracks(id)}catch(e:CancellationException){throw e}catch(e:Exception){previewError=e.message?:YouTubeMusicClient.UNAVAILABLE}finally{albumBusy=null}}
+    }
     val page=shown?.saved?.page
     val view=remember(page,tracks,libraryArtists){page?.let{DiscoveryMatch.view(it,libraryArtists,tracks.mapNotNull{t->t.tags.album},tracks.map{t->t.tags.title})}}
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -229,6 +257,7 @@ private fun DiscoverySection(name:String,tracks:List<Track>,libraryArtists:Colle
         shown?.saved?.let{Text("Saved for offline use · ${java.time.Instant.ofEpochMilli(it.fetchedAtMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate()}",style=MaterialTheme.typography.labelSmall)}
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+        if(previewError.isNotBlank())Text(previewError,color=MaterialTheme.colorScheme.error)
         if(view!=null){
             Text("Similar artists",style=MaterialTheme.typography.titleMedium)
             if(view.similar.isEmpty())Text("YouTube Music lists no similar artists.")
@@ -236,11 +265,16 @@ private fun DiscoverySection(name:String,tracks:List<Track>,libraryArtists:Colle
             Text("Albums you don't have",style=MaterialTheme.typography.titleMedium)
             if(view.missingReleases.isEmpty())Text("You have every album and EP listed.")
             view.missingReleases.forEach{r->DiscoveryRow(r.title,listOfNotNull(if(r.kind==ReleaseKind.EP)"EP" else "Album",r.year,"New to you").joinToString(" · "),
-                youTubeAlbum(r.id),soulseekSearch?.let{{it("$name ${r.title}")}})}
+                youTubeAlbum(r.id),soulseekSearch?.let{{it("$name ${r.title}")}},more=if(YouTubePreviews.AVAILABLE&&r.id !in albumTracks)"Show tracks to preview" to {showTracks(r.id)} else null)
+                if(albumBusy==r.id)LinearProgressIndicator(Modifier.fillMaxWidth())
+                albumTracks[r.id]?.let{list->Column(Modifier.padding(start=16.dp)){
+                    if(list.isEmpty())Text("YouTube Music lists no playable tracks for this album.",style=MaterialTheme.typography.bodySmall)
+                    list.forEach{song->DiscoveryRow(song.title,r.title,youTubeSong(song.id),null,previewButton(song))}
+                }}}
             Text("Top songs you don't have",style=MaterialTheme.typography.titleMedium)
             if(view.missingSongs.isEmpty())Text("You have all of the top songs listed.")
             view.missingSongs.forEach{song->DiscoveryRow(song.title,listOfNotNull(song.album,"New to you").joinToString(" · "),
-                youTubeSong(song.id),soulseekSearch?.let{{it("$name ${song.title}")}})}
+                youTubeSong(song.id),soulseekSearch?.let{{it("$name ${song.title}")}},previewButton(song))}
         }
     }
 }

@@ -196,6 +196,25 @@ class YouTubeMusicClient(private val cooldown: LyricsCooldown, private val trans
         return result.page.copy(releases = releases.distinctBy { it.id })
     }
 
+    /** An album's track list, for previews. One request; nothing is saved. */
+    @Synchronized fun albumTracks(albumId: String): List<OnlineSong> {
+        if (!ALBUM.matches(albumId)) throw YouTubeLookupException("That isn't a YouTube Music album.")
+        val root = call("browse") { put("browseId", albumId) }
+        return parsed {
+            val columns = root.at("contents", "twoColumnBrowseResultsRenderer") ?: throw YouTubeLookupException(UNAVAILABLE)
+            val title = name(runs(columns.list("tabs", 0, "tabRenderer", "content", "sectionListRenderer", "contents")
+                .firstNotNullOfOrNull { it.at("musicResponsiveHeaderRenderer") }.at("title")).firstOrNull())
+            val shelf = columns.list("secondaryContents", "sectionListRenderer", "contents").firstNotNullOfOrNull { it.at("musicShelfRenderer") }
+                ?: throw YouTubeLookupException(UNAVAILABLE)
+            shelf.list("contents").mapNotNull { item ->
+                val row = item.at("musicResponsiveListItemRenderer")
+                // A track YouTube can't play here has no video ID; it is left out.
+                val video = row.text("playlistItemData", "videoId")?.takeIf { VIDEO.matches(it) } ?: return@mapNotNull null
+                OnlineSong(video, name(runs(row.at("flexColumns", 0, "musicResponsiveListItemFlexColumnRenderer", "text")).firstOrNull()) ?: return@mapNotNull null, title)
+            }.distinctBy { it.id }.take(100)
+        }
+    }
+
     /** Not synchronized: a slow photo must not hold up a lookup. */
     fun photo(url: String): ByteArray = fetch(url, null, image = true).bytes
 

@@ -147,7 +147,7 @@ fun NowPlayingPanel(track: Track, art: String?, playback: PlaybackSnapshot, cont
         val controls: @Composable () -> Unit = {
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
             var signalOpen by remember(track.id) { mutableStateOf(false) }
-            val badge = SignalBadge.short(track.audio, playback.direct)
+            val badge = playback.preview?.label ?: SignalBadge.short(track.audio, playback.direct)
             TextButton(onClick = { signalOpen = true }, colors = ButtonDefaults.textButtonColors(contentColor = infoColor(MaterialTheme.colorScheme.primary))) {
                 SignalBadgeText(badge, readoutStyle(MaterialTheme.typography.labelMedium))
             }

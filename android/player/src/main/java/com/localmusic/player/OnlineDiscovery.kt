@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import com.localmusic.core.ArtistProfile
 import com.localmusic.core.DiscoveryMatch
 import com.localmusic.core.OnlineArtist
+import com.localmusic.core.OnlineSong
 import com.localmusic.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +68,16 @@ class OnlineDiscovery(private val context: Context, private val store: MusicStor
         if (ArtistProfile.key(artist).length > 300) throw YouTubeLookupException("This artist name is too long to save a choice for.")
         store.repository().saveDiscoveryMatch(DiscoveryArtistRow(ArtistProfile.key(artist), picked.id, picked.name, picked.photoUrl, true, System.currentTimeMillis()))
         refresh(artist)
+    }
+
+    /** An album's tracks for previews; looked up on each tap and not saved. */
+    suspend fun albumTracks(albumId: String): List<OnlineSong> = withContext(Dispatchers.IO) { online(); runInterruptible { client.albumTracks(albumId) } }
+
+    /** Finds a preview stream (personal build only). Any failure on YouTube's side gives the same clear message as the lookups. */
+    suspend fun preview(song: OnlineSong, artist: String): PreviewStream = withContext(Dispatchers.IO) {
+        online()
+        try { runInterruptible { YouTubePreviews.stream(song.id, song.title, artist) } }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { throw YouTubeLookupException(YouTubeMusicClient.UNAVAILABLE, e) }
     }
 
     /** A cached photo file; downloaded only while the switch is on. */

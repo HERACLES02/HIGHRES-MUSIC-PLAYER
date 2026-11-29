@@ -99,6 +99,7 @@ fun SettingsPanel(library: LibraryState, preferences: MusicPreferences, ready: B
         SettingsCard("Online discovery") {
             SettingSwitch("Online discovery (YouTube Music)", discovery?.enabled == true, ready && discovery != null) { discovery?.turn(it) }
             Text("Artist pages then show similar artists, and albums and top songs you don't have, from YouTube Music. " +
+                (if (YouTubePreviews.AVAILABLE) "It also turns on 30-second previews, streamed from YouTube. " else "") +
                 "Sent to YouTube: artist names and the song or album titles you tap. Never your file names, folders or listening history.",
                 style = MaterialTheme.typography.bodySmall)
         }

@@ -9,6 +9,10 @@ import com.localmusic.core.PcmTargetEncoding
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** A YouTube preview playing in place of the user's song (personal build only). */
+@Immutable
+data class PreviewShown(val videoId: String, val title: String, val label: String)
+
 /** The browse/navigation part of the service's session-extras "state" JSON. Position and sleep-remaining live in the fast clock. */
 @Immutable
 data class PlaybackSnapshot(
@@ -31,6 +35,7 @@ data class PlaybackSnapshot(
     val sleepMode: String = "OFF",
     val direct: Boolean = false,
     val output: OutputFacts? = null,
+    val preview: PreviewShown? = null,
 ) {
     companion object {
         private fun JSONObject.strings(key: String): List<String> =
@@ -52,6 +57,7 @@ data class PlaybackSnapshot(
                     OutputDeviceKind.entries.firstOrNull { it.name == json.optString("outputDevice") },
                     json.optInt("outputResampledToHz").takeIf { it > 0 }?.let { AppResample(json.optInt("outputResampledFromHz"), it) })
             },
+            preview = json.optJSONObject("preview")?.let { PreviewShown(it.optString("videoId"), it.optString("title"), it.optString("label")) },
         )
     }
 }

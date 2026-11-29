@@ -620,7 +620,8 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
                             album = { track -> category = "Albums"; group = LibraryBrowse.albumKey(track) },
                             editTags = { editingIds = listOf(it.id.value.toString()) }, discovery = store?.discovery,
                             libraryArtists = remember(library.tracks) { library.tracks.flatMapTo(HashSet()) { it.tags.artists + listOfNotNull(it.tags.albumArtist) } },
-                            soulseekSearch = soulseek?.takeIf { soulseekEnabled }?.let { tab -> { query: String -> tab.search(query); mainScreen = "Soulseek"; screen = "Soulseek" } }) }
+                            soulseekSearch = soulseek?.takeIf { soulseekEnabled }?.let { tab -> { query: String -> tab.search(query); mainScreen = "Soulseek"; screen = "Soulseek" } },
+                            previewing = playback.preview) }
                     } else LazyColumn(Modifier.weight(1f).testTag("libraryList"), state = libraryScroll, contentPadding = PaddingValues(20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item(key = "search") {

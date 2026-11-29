@@ -3,7 +3,7 @@ package com.localmusic.data
 import com.localmusic.core.ReleaseKind
 import java.util.Locale
 
-/** Parses trimmed real YouTube Music responses (captured 2026-11-29, src/jvmTest/resources/youtube). */
+/** Parses trimmed real YouTube Music responses (captured 2026-11-29 and 2026-11-30, src/jvmTest/resources/youtube). */
 fun youTubeMusicChecks() {
     var count = 0
     fun verify(ok: Boolean, label: String) { count++; check(ok) { "YouTube Music: $label" } }
@@ -12,7 +12,7 @@ fun youTubeMusicChecks() {
         val message = try { block(); null } catch (e: YouTubeLookupException) { e.message }
         verify(!message.isNullOrBlank() && (expected == null || message == expected), label)
     }
-    val radiohead = "UCr_iyUANcn9OX_yy9piYoLw"; val selway = "UCVkgYnsZCgJxYBUG8N8g56A"
+    val radiohead = "UCr_iyUANcn9OX_yy9piYoLw"; val selway = "UCVkgYnsZCgJxYBUG8N8g56A"; val okComputer = "MPREb_yXhSI4FCUo6"
     var clock = 10_000L; var until = 0L
     val cooldown = object : LyricsCooldown { override fun read() = until; override fun write(untilMs: Long) { until = untilMs } }
     data class Sent(val url: String, val headers: Map<String, String>, val body: String?)
@@ -26,6 +26,7 @@ fun youTubeMusicChecks() {
             "\"browseId\":\"MPAD$selway\"" in body -> "discography-singles"
             "\"browseId\":\"$radiohead\"" in body -> "artist-page"
             "\"browseId\":\"$selway\"" in body -> "artist-page-small"
+            "\"browseId\":\"$okComputer\"" in body -> "album-page"
             else -> error("Unexpected request $body")
         }
         EnrichmentResponse(200, "application/json; charset=UTF-8", fixture(name))
@@ -61,6 +62,16 @@ fun youTubeMusicChecks() {
     verify(sent.size == 2, "an album shelf without a More link needs no extra request")
     verify(small.releases.count { it.kind == ReleaseKind.ALBUM } == 5 && small.topSongs.size == 5 && small.similar.size == 10, "small artist page")
 
+    sent.clear()
+    val album = client.albumTracks(okComputer)
+    verify(sent.size == 1 && sent.single().body!!.contains("\"browseId\":\"$okComputer\""), "an album's tracks take one request")
+    verify(album.size == 12 && album.first().title == "Airbag" && album.first().id == "jNY_wLukVW0" && album.last().title == "The Tourist",
+        "album tracks in order with their video IDs")
+    verify(album.all { it.album == "OK Computer" }, "album tracks carry the album title")
+    sent.clear()
+    for (bad in listOf(radiohead, "MPREb_", "MPREb_../x")) failsClearly("invalid album ID $bad rejected") { client.albumTracks(bad) }
+    verify(sent.isEmpty(), "an invalid album ID sends nothing")
+
     answer = { EnrichmentResponse(200, "application/json", fixture("artist-page-ja")) }
     val ja = client.artistPage(radiohead)
     verify(ja.page.releases.count { it.kind == ReleaseKind.ALBUM } == 10 && ja.page.releases.any { it.kind == ReleaseKind.SINGLE } &&
@@ -72,6 +83,7 @@ fun youTubeMusicChecks() {
         "HTML instead of JSON" to EnrichmentResponse(200, "text/html", "<html></html>".toByteArray()),
         "server error" to EnrichmentResponse(500, "application/json", byteArrayOf()))) {
         answer = { response }; failsClearly("$label gives the clear message, not a crash", YouTubeMusicClient.UNAVAILABLE) { client.discover(radiohead) }
+        failsClearly("album tracks: $label gives the clear message", YouTubeMusicClient.UNAVAILABLE) { client.albumTracks(okComputer) }
     }
     answer = { throw java.io.IOException("Unable to resolve host") }
     failsClearly("no network gives the clear message", YouTubeMusicClient.UNAVAILABLE) { client.searchArtists("Radiohead") }

@@ -26,6 +26,18 @@ class NormalSessionPlayer(private val owner: PlaybackAuthority) : SimpleBasePlay
             return state.build()
         }
         val engine = owner.engine
+        owner.previewing?.let { preview ->
+            // Lock screen and notification: the preview, titled "Preview · …". Pause or Stop ends it; it can't be seeked or skipped.
+            val commands = Player.Commands.Builder().addAll(Player.COMMAND_RELEASE, Player.COMMAND_GET_CURRENT_MEDIA_ITEM, Player.COMMAND_GET_TIMELINE,
+                Player.COMMAND_GET_METADATA, Player.COMMAND_GET_AUDIO_ATTRIBUTES, Player.COMMAND_PLAY_PAUSE, Player.COMMAND_STOP).build()
+            val duration = minOf(engine.duration.takeIf { it > 0 } ?: Long.MAX_VALUE, com.localmusic.core.PreviewRules.LIMIT_MS)
+            return State.Builder().setAvailableCommands(commands).setAudioAttributes(engine.audioAttributes)
+                .setPlayWhenReady(engine.playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                .setPlaybackState(engine.playbackState).setPlayerError(engine.playerError)
+                .setPlaylist(listOf(MediaItemData.Builder("preview:${preview.videoId}").setMediaItem(engine.currentMediaItem ?: MediaItem.EMPTY)
+                    .setDurationUs(duration * 1000).setIsSeekable(false).build())).setCurrentMediaItemIndex(0)
+                .setContentPositionMs(engine.currentPosition.coerceIn(0, duration)).build()
+        }
         val track = owner.current
         val commands = Player.Commands.Builder().addAll(Player.COMMAND_RELEASE, Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
             Player.COMMAND_GET_TIMELINE, Player.COMMAND_GET_METADATA, Player.COMMAND_GET_AUDIO_ATTRIBUTES)
