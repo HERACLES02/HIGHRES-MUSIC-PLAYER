@@ -33,7 +33,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Frozen Room schemas changed.' }
     New-Item -ItemType Directory -Path (Join-Path $projectRoot 'releases') -Force | Out-Null
     if ($Beta) {
-        $apk = Join-Path $projectRoot 'releases/local-music-0.14.2-beta1-unsigned.apk'
+        $apk = Join-Path $projectRoot 'releases/local-music-0.17.0-beta-unsigned.apk'
         Copy-Item -LiteralPath (Join-Path $projectRoot 'player/build/outputs/apk/release/player-release-unsigned.apk') -Destination $apk -Force
         Write-Host "Unsigned beta APK: $apk"
         return
