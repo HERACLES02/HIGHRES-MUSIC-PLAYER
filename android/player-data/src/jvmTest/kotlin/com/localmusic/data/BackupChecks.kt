@@ -89,6 +89,36 @@ fun backupArchiveChecks() {
     val v2Manifest = buildJsonObject{put("format","local-music-backup");put("version",2);put("entries",buildJsonArray{add(buildJsonObject{put("name","data.json");put("length",v2Bytes.size);put("sha256",BackupArchive.sha(v2Bytes))})})}.toString().toByteArray()
     val v2Zip = ByteArrayOutputStream().also{out->ZipOutputStream(out).use{zip->for((n,v)in mapOf("manifest.json" to v2Manifest,"data.json" to v2Bytes)){zip.putNextEntry(ZipEntry(n));zip.write(v);zip.closeEntry()}}}.toByteArray()
     verify(BackupArchive.read(v2Zip.inputStream()).state==backup.copy(version=2),"version 2 backups restore correctly")
+    val counted=backup.copy(playCounts=listOf(PlayCountRow(id.value.toString(),3,1_700_000_000_000)))
+    val countedBytes=encode(BackupBundle(counted))
+    verify(BackupArchive.read(countedBytes.inputStream()).state==counted,"play counts and last play time round-trip")
+    val v3Data=Json.parseToJsonElement(ZipInputStream(countedBytes.inputStream()).use{zip->generateSequence{zip.nextEntry}.first{it.name=="data.json"};zip.readBytes()}.toString(Charsets.UTF_8)).jsonObject.toMutableMap()
+    v3Data["version"]=JsonPrimitive(3);v3Data.remove("playCounts")
+    val v3Bytes=JsonObject(v3Data).toString().toByteArray()
+    val v3Manifest=buildJsonObject{put("format","local-music-backup");put("version",3);put("entries",buildJsonArray{add(buildJsonObject{put("name","data.json");put("length",v3Bytes.size);put("sha256",BackupArchive.sha(v3Bytes))})})}.toString().toByteArray()
+    val v3Zip=ByteArrayOutputStream().also{out->ZipOutputStream(out).use{zip->for((n,v)in mapOf("manifest.json" to v3Manifest,"data.json" to v3Bytes)){zip.putNextEntry(ZipEntry(n));zip.write(v);zip.closeEntry()}}}.toByteArray()
+    verify(BackupArchive.read(v3Zip.inputStream()).state==backup.copy(version=3),"a version 3 backup without play counts still restores")
+    rejects("play count for a song outside the backup rejected"){encode(BackupBundle(backup.copy(playCounts=listOf(PlayCountRow(UUID(0,999).toString(),1,1)))))}
+    rejects("duplicate play counts rejected"){encode(BackupBundle(backup.copy(playCounts=counted.playCounts+counted.playCounts)))}
+    rejects("zero play count rejected"){encode(BackupBundle(backup.copy(playCounts=listOf(PlayCountRow(id.value.toString(),0,1)))))}
+    val choice=DiscoveryArtistRow("mira","UCaaaaaaaaaaaaaaaaaaaaaa","Mira","https://lh3.googleusercontent.com/p=w240-h240",true,5)
+    val hidden=NotInterestedRow("UCbbbbbbbbbbbbbbbbbbbbbb","Guest",6)
+    val discovered=backup.copy(discoveryChoices=listOf(choice),notInterested=listOf(hidden))
+    val discoveredBytes=encode(BackupBundle(discovered))
+    verify(BackupArchive.read(discoveredBytes.inputStream()).state==discovered,"Wrong artist? choices and the Not interested list round-trip")
+    val v4Data=Json.parseToJsonElement(ZipInputStream(discoveredBytes.inputStream()).use{zip->generateSequence{zip.nextEntry}.first{it.name=="data.json"};zip.readBytes()}.toString(Charsets.UTF_8)).jsonObject.toMutableMap()
+    v4Data["version"]=JsonPrimitive(4);v4Data.remove("discoveryChoices");v4Data.remove("notInterested")
+    val v4Bytes=JsonObject(v4Data).toString().toByteArray()
+    val v4Manifest=buildJsonObject{put("format","local-music-backup");put("version",4);put("entries",buildJsonArray{add(buildJsonObject{put("name","data.json");put("length",v4Bytes.size);put("sha256",BackupArchive.sha(v4Bytes))})})}.toString().toByteArray()
+    val v4Zip=ByteArrayOutputStream().also{out->ZipOutputStream(out).use{zip->for((n,v)in mapOf("manifest.json" to v4Manifest,"data.json" to v4Bytes)){zip.putNextEntry(ZipEntry(n));zip.write(v);zip.closeEntry()}}}.toByteArray()
+    verify(BackupArchive.read(v4Zip.inputStream()).state==backup.copy(version=4),"a version 4 backup without discovery choices still restores")
+    rejects("an automatic match is not a backed-up choice"){encode(BackupBundle(backup.copy(discoveryChoices=listOf(choice.copy(chosen=false)))))}
+    rejects("choice with an invalid channel rejected"){encode(BackupBundle(backup.copy(discoveryChoices=listOf(choice.copy(channelId="UC../x")))))}
+    rejects("choice for an unnormalized artist key rejected"){encode(BackupBundle(backup.copy(discoveryChoices=listOf(choice.copy(artistKey="Mira")))))}
+    rejects("choice with a non-HTTPS photo rejected"){encode(BackupBundle(backup.copy(discoveryChoices=listOf(choice.copy(photoUrl="http://lh3.googleusercontent.com/p")))))}
+    rejects("duplicate choices rejected"){encode(BackupBundle(backup.copy(discoveryChoices=listOf(choice,choice.copy(channelId=hidden.channelId)))))}
+    rejects("duplicate Not interested entries rejected"){encode(BackupBundle(backup.copy(notInterested=listOf(hidden,hidden.copy(name="Again")))))}
+    rejects("Not interested entry with an invalid channel rejected"){encode(BackupBundle(backup.copy(notInterested=listOf(hidden.copy(channelId="")))))}
     val artist=com.localmusic.core.ArtistProfile("00000000-0000-0000-0000-000000000005","Mira",biography="Offline biography",imagePath=name,imageCredit="Test creator",savedAtMs=123)
     val prefs=backup.preferences.copy(audio=AudioSettings(true,EqPreset("Test",-2.0),listOf(EqPreset("Saved")),ReplayGainMode.ALBUM,4),artists=mapOf("mira" to artist),widgets=WidgetSettings("Light",false),accent=ThemeAccent.OCEAN)
     val modern=backup.copy(preferences=prefs)

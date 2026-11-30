@@ -7,6 +7,8 @@ fun audioEffectsChecks(){
     androidUsbRulesChecks()
     pcmOutputConverterChecks()
     usbRoutePolicyChecks()
+    rateFitChecks()
+    outputParkingChecks()
     clippingFeedbackChecks()
     var count=0
     fun verify(ok:Boolean,label:String){count++;check(ok){"Audio effects: $label"}}

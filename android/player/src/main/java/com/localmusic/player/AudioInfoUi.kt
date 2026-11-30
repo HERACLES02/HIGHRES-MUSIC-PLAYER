@@ -17,11 +17,10 @@ import androidx.media3.session.SessionResult
 import org.json.JSONObject
 import java.math.BigDecimal
 
-/** On-demand snapshots only; opening/refreshing never starts or reconfigures audio. */
+/** On-demand snapshot only; asking never starts or reconfigures audio. Returns the snapshot, or null and a failure text. */
 @Composable
-fun AudioInfoPanel(controller:MediaController?,currentId:String) {
+private fun rememberAudioInfo(controller:MediaController?,currentId:String,refresh:Int):Pair<JSONObject?,String?> {
     val context=LocalContext.current
-    var refresh by remember(currentId){mutableIntStateOf(0)}
     var info by remember(currentId){mutableStateOf<JSONObject?>(null)}
     var failure by remember(currentId){mutableStateOf<String?>(null)}
     DisposableEffect(controller,currentId,refresh) {
@@ -38,6 +37,32 @@ fun AudioInfoPanel(controller:MediaController?,currentId:String) {
         },ContextCompat.getMainExecutor(context))
         onDispose{attached=false;request?.cancel(false)}
     }
+    return info to failure
+}
+
+/** Opened by tapping the Now Playing badge: the route the badge no longer shows, plus the key Audio info lines. */
+@Composable
+fun SignalDetailsDialog(controller:MediaController?,currentId:String,badge:String,route:String?,direct:Boolean,openAudioInfo:()->Unit,dismiss:()->Unit) {
+    val (snapshot,failure)=rememberAudioInfo(controller,currentId,0)
+    AlertDialog(onDismissRequest=dismiss,title={Text(badge)},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+        InfoLine("Output",route ?: if(direct)"Direct USB mode" else "Shown once the song plays")
+        if(snapshot==null)Text(failure?:"Reading audio info…")
+        else {
+            snapshot.optString("appResampling").takeIf{it.isNotBlank()&&it!="null"}?.let{InfoLine("App resampling",it)}
+            val client=snapshot.optJSONObject("client")
+            if(client!=null&&client.optInt("audioTrackSampleRateHz")>0)
+                InfoLine("AudioTrack client format","${rate(client.optInt("audioTrackSampleRateHz"))} · ${channels(client.optInt("channelCount"))} · ${encoding(client.optInt("audioTrackEncoding"))}")
+        }
+        InfoLine("Physical DAC format / bit-perfect output","Not measured")
+    }},confirmButton={TextButton(onClick=dismiss){Text("Close")}},
+        dismissButton={TextButton(onClick={dismiss();openAudioInfo()}){Text("Full audio info")}})
+}
+
+/** On-demand snapshots only; opening/refreshing never starts or reconfigures audio. */
+@Composable
+fun AudioInfoPanel(controller:MediaController?,currentId:String) {
+    var refresh by remember(currentId){mutableIntStateOf(0)}
+    val (info,failure)=rememberAudioInfo(controller,currentId,refresh)
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
         item {
             Text("Your audio path",style=MaterialTheme.typography.headlineSmall)
@@ -60,6 +85,7 @@ fun AudioInfoPanel(controller:MediaController?,currentId:String) {
                     "${rate(pcm.optInt("sampleRateHz"))} · ${channels(pcm.optInt("channelCount"))}\n${encoding(pcm.optInt("inputEncoding"))} → ${encoding(pcm.optInt("outputEncoding"))}")
                 InfoLine("EQ",if(snapshot.optBoolean("eqEnabled"))"On · ${snapshot.optString("preset")}" else "Off")
                 InfoLine("ReplayGain",snapshot.optString("replayGain","OFF").lowercase().replaceFirstChar{it.uppercase()})
+                snapshot.optString("appResampling").takeIf{it.isNotBlank()&&it!="null"}?.let{InfoLine("App resampling",it)}
                 Text("EQ and ReplayGain use Double arithmetic. Float PCM has about 24 significant bits of precision.",style=MaterialTheme.typography.bodySmall)
             }}
             item{InfoCard("Output requested") {

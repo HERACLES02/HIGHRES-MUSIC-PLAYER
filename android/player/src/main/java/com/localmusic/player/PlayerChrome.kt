@@ -73,19 +73,23 @@ object PlayerGlyph {
     val Up = vector("Up", "M480-528 296-344l-56-56 240-240 240 240-56 56-184-184Z")
     val Heart = vector("Heart", "m480-120-58-52q-101-91-167-157T150-447.5Q111-500 95.5-544T80-634q0-94 63-157t157-63q52 0 99 22t81 62q34-40 81-62t99-22q94 0 157 63t63 157q0 46-15.5 90T810-447.5Q771-395 705-329T538-172l-58 52Z")
     val HeartOutline = vector("HeartOutline", "m480-120-58-52q-101-91-167-157T150-447.5Q111-500 95.5-544T80-634q0-94 63-157t157-63q52 0 99 22t81 62q34-40 81-62t99-22q94 0 157 63t63 157q0 46-15.5 90T810-447.5Q771-395 705-329T538-172l-58 52Zm0-108q96-86 158-147.5t98-107q36-45.5 50-81t14-70.5q0-60-40-100t-100-40q-47 0-87 26.5T518-680h-76q-15-41-55-67.5T300-774q-60 0-100 40t-40 100q0 35 14 70.5t50 81q36 45.5 98 107T480-228Zm0-273Z")
+    val Discover = vector("Discover", "M300-300l280-80 80-280-280 80-80 280Zm180-120q-25 0-42.5-17.5T420-480q0-25 17.5-42.5T480-540q25 0 42.5 17.5T540-480q0 25-17.5 42.5T480-420Zm0 340q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q133 0 226.5-93.5T800-480q0-133-93.5-226.5T480-800q-133 0-226.5 93.5T160-480q0 133 93.5 226.5T480-160Zm0-320Z")
     val Warning = vector("Warning", "m40-120 440-760 440 760H40Zm138-80h604L480-720 178-200Zm302-40q17 0 28.5-11.5T520-280q0-17-11.5-28.5T480-320q-17 0-28.5 11.5T440-280q0 17 11.5 28.5T480-240Zm-40-120h80v-200h-80v200Zm40-100Z")
 }
 
 val mainDestinations = listOf("Home", "Library", "Playlists", "Settings")
+/** Discover sits before Settings and only while Online discovery is on; Soulseek comes last. */
+private fun destinations(soulseekEnabled: Boolean, discoverEnabled: Boolean) =
+    (if (discoverEnabled) mainDestinations.dropLast(1) + "Discover" + mainDestinations.last() else mainDestinations) + listOfNotNull("Soulseek".takeIf { soulseekEnabled })
 
 @Composable
-fun PlayerRail(selected: String, soulseekEnabled: Boolean = false, navigate: (String) -> Unit) {
+fun PlayerRail(selected: String, soulseekEnabled: Boolean = false, discoverEnabled: Boolean = false, navigate: (String) -> Unit) {
     NavigationRail {
-        (if (soulseekEnabled) mainDestinations + "Soulseek" else mainDestinations).forEach { destination ->
+        destinations(soulseekEnabled, discoverEnabled).forEach { destination ->
             NavigationRailItem(selected = selected == destination, onClick = { navigate(destination) },
                 icon = { Icon(when (destination) {
                     "Home" -> PlayerGlyph.Home; "Library" -> PlayerGlyph.Library
-                    "Playlists" -> PlayerGlyph.Playlists; "Soulseek" -> PlayerGlyph.Search
+                    "Playlists" -> PlayerGlyph.Playlists; "Soulseek" -> PlayerGlyph.Search; "Discover" -> PlayerGlyph.Discover
                     else -> PlayerGlyph.Settings
                 }, contentDescription = destination) },
                 label = { Text(destination, maxLines = 1, overflow = TextOverflow.Ellipsis) }, alwaysShowLabel = false)
@@ -94,15 +98,16 @@ fun PlayerRail(selected: String, soulseekEnabled: Boolean = false, navigate: (St
 }
 
 @Composable
-fun PlayerNavigation(selected: String, soulseekEnabled: Boolean = false, navigate: (String) -> Unit) {
+fun PlayerNavigation(selected: String, soulseekEnabled: Boolean = false, discoverEnabled: Boolean = false, navigate: (String) -> Unit) {
     NavigationBar(tonalElevation = 0.dp) {
-        (if (soulseekEnabled) mainDestinations + "Soulseek" else mainDestinations).forEach { destination ->
+        destinations(soulseekEnabled, discoverEnabled).forEach { destination ->
             NavigationBarItem(selected = selected == destination, onClick = { navigate(destination) },
                 icon = { Icon(when (destination) {
                     "Home" -> PlayerGlyph.Home
                     "Library" -> PlayerGlyph.Library
                     "Playlists" -> PlayerGlyph.Playlists
                     "Soulseek" -> PlayerGlyph.Search
+                    "Discover" -> PlayerGlyph.Discover
                     else -> PlayerGlyph.Settings
                 }, contentDescription = null) },
                 label = { Text(destination, maxLines = 1, overflow = TextOverflow.Ellipsis) })

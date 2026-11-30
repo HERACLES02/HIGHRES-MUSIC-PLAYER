@@ -1,4 +1,4 @@
-"""Check frozen Room schema bytes and v1-to-v2 scope. Does not regenerate fixtures."""
+"""Check frozen Room schema bytes and the scope of each locked migration. Does not regenerate fixtures."""
 import hashlib
 import json
 from pathlib import Path
@@ -21,4 +21,16 @@ assert latest_tables.keys() - new_tables.keys() == {'library_extra', 'file_edit'
 assert all(latest_tables[name] == table for name, table in new_tables.items()), 'v3 changed an installed v2 table'
 fixture = json.loads((root / 'schemas/com.localmusic.data.LegacyDatabaseV2/2.json').read_text())['database']
 assert fixture == new, 'Installed-v2 migration fixture drifted'
-print('PASS: 3 frozen schema hashes; v1/v2 tables unchanged; v3 adds only library_extra and file_edit; installed-v2 fixture matches.')
+v5 = json.loads((root / 'schemas/com.localmusic.data.PlayerDatabase/5.json').read_text())['database']
+v6 = json.loads((root / 'schemas/com.localmusic.data.PlayerDatabase/6.json').read_text())['database']
+v5_tables = {t['tableName']: t for t in v5['entities']}
+v6_tables = {t['tableName']: t for t in v6['entities']}
+assert v5['version'] == 5 and v6['version'] == 6
+assert v6_tables.keys() - v5_tables.keys() == {'play_count'} and v5_tables.keys() <= v6_tables.keys()
+assert all(v6_tables[name] == table for name, table in v5_tables.items()), 'v6 changed an installed v5 table'
+v7 = json.loads((root / 'schemas/com.localmusic.data.PlayerDatabase/7.json').read_text())['database']
+v7_tables = {t['tableName']: t for t in v7['entities']}
+assert v7['version'] == 7
+assert v7_tables.keys() - v6_tables.keys() == {'discovery_artist', 'discovery_result', 'discovery_not_interested'} and v6_tables.keys() <= v7_tables.keys()
+assert all(v7_tables[name] == table for name, table in v6_tables.items()), 'v7 changed an installed v6 table'
+print('PASS: 6 frozen schema hashes; v1/v2 tables unchanged; v3 adds only library_extra and file_edit; installed-v2 fixture matches; v6 adds only play_count; v7 adds only discovery_artist, discovery_result and discovery_not_interested.')

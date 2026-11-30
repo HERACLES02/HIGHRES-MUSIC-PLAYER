@@ -467,6 +467,13 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
             if (screen == "Soulseek") screen = mainScreen
         }
     }
+    val discoverEnabled = store?.discovery?.enabled == true
+    LaunchedEffect(discoverEnabled) {
+        if (!discoverEnabled && mainScreen == "Discover") {
+            mainScreen = "Settings"
+            if (screen == "Discover") screen = mainScreen
+        }
+    }
     val soulseekVisible = soulseekEnabled && screen == "Soulseek" && foreground
     DisposableEffect(soulseek, soulseekVisible) {
         if (soulseekVisible) soulseek.setVisible(true)
@@ -556,7 +563,7 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
         (browseScreen=="Library" && (group!=null || selecting))
     Box(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxSize()) {
-    if (useRail && !browseSecondary) PlayerRail(browseScreen, soulseekEnabled) { tab -> keyboard?.hide(); screen = tab; mainScreen = tab }
+    if (useRail && !browseSecondary) PlayerRail(browseScreen, soulseekEnabled, discoverEnabled) { tab -> keyboard?.hide(); screen = tab; mainScreen = tab }
     Scaffold(modifier = Modifier.weight(1f).imePadding(), topBar = {
         TopAppBar(title = { Text(when (browseScreen) {
             "Home" -> "Local Music"; "Library" -> "Your library"; "Queue" -> "Up next"; else -> browseScreen
@@ -576,7 +583,7 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
                 toggle = { if (playback.playWhenReady) controller?.pause() else controller?.play() },
                 previous = { controller?.seekToPrevious() },
                 next = { controller?.seekToNext() })
-            if (!browseSecondary && !useRail) PlayerNavigation(browseScreen, soulseekEnabled) { tab -> keyboard?.hide(); screen = tab; mainScreen = tab }
+            if (!browseSecondary && !useRail) PlayerNavigation(browseScreen, soulseekEnabled, discoverEnabled) { tab -> keyboard?.hide(); screen = tab; mainScreen = tab }
         }
     }) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
@@ -618,7 +625,10 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
                             }, details = { details = it }, addToPlaylist = { openPlaylistPicker(listOf(it.id)) },
                             addCollectionToPlaylist = { openPlaylistPicker(it.map { track -> track.id }) },
                             album = { track -> category = "Albums"; group = LibraryBrowse.albumKey(track) },
-                            editTags = { editingIds = listOf(it.id.value.toString()) }) }
+                            editTags = { editingIds = listOf(it.id.value.toString()) }, discovery = store?.discovery,
+                            libraryArtists = remember(library.tracks) { library.tracks.flatMapTo(HashSet()) { it.tags.artists + listOfNotNull(it.tags.albumArtist) } },
+                            soulseekSearch = soulseek?.takeIf { soulseekEnabled }?.let { tab -> { query: String -> tab.search(query); mainScreen = "Soulseek"; screen = "Soulseek" } },
+                            previewing = playback.preview) }
                     } else LazyColumn(Modifier.weight(1f).testTag("libraryList"), state = libraryScroll, contentPadding = PaddingValues(20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item(key = "search") {
@@ -1017,12 +1027,18 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
                         }
                     }
                 }
+                "Discover" -> store?.discovery?.takeIf { it.enabled }?.let { discovery ->
+                    Box(Modifier.weight(1f)) {
+                        DiscoverScreen(discovery, library.tracks, soulseek?.takeIf { soulseekEnabled }?.let { tab -> { query: String -> tab.search(query); mainScreen = "Soulseek"; screen = "Soulseek" } },
+                            playback.preview, send)
+                    }
+                }
                 "Settings" -> Box(Modifier.weight(1f)) {
                     SettingsPanel(library, preferences, ready, backupUi, actions, send,
                         audio = { toolsReturn = "Settings"; screen = "Audio controls" },
                         widgets = { toolsReturn = "Settings"; screen = "Playback widget" },
                         scan = onScan, notifications = onNotifications, report = onExport,
-                        licenses = { licenses = true }, openEdit = { nativeBatch = it },
+                        licenses = { licenses = true }, openEdit = { nativeBatch = it }, discovery = store?.discovery,
                         extraSettings = { soulseek?.Settings() })
                 }
             }
@@ -1049,7 +1065,7 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
                         Button(onClick = { screen = "Library"; mainScreen = "Library" }) { Text("Browse music") }
                     } else NowPlayingPanel(current, store?.artwork(current.id), playback, controller, ready, preferences.artworkSize, store, library.revision, send, actions,
                         openQueue = { queueFromPlaying = true; screen = "Queue" }, details = { details = current },
-                        openAudio={toolsReturn="Playing";screen="Audio controls"},openArtist={category="Artists";search="";group=artist(current);mainScreen="Library";screen="Library"},openAlbum={category="Albums";search="";group=current.tags.album ?: "Unknown album";mainScreen="Library";screen="Library"},clock=clock)
+                        openAudio={toolsReturn="Playing";screen="Audio controls"},openAudioInfo={toolsReturn="Playing";screen="Audio info"},openArtist={category="Artists";search="";group=artist(current);mainScreen="Library";screen="Library"},openAlbum={category="Albums";search="";group=current.tags.album ?: "Unknown album";mainScreen="Library";screen="Library"},openNative={nativeBatch=it},clock=clock)
                 }
             }
         }
@@ -1063,6 +1079,12 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
             Text(artist(track)); Text("Album: ${track.tags.album ?: "Unknown"}")
             ArtworkCredits(library.details[track.id])
             Text("Duration: ${time(track.audio.durationMs)}")
+            var plays by remember(track.id) { mutableStateOf<Long?>(null) }
+            LaunchedEffect(track.id) {
+                try { plays = store?.repository()?.playCount(track.id) }
+                catch (e: CancellationException) { throw e } catch (_: Exception) {} // Informational only; the dialog works without it.
+            }
+            plays?.let { Text("Played ${countLabel(it.toInt(), "time")}") }
             Text("Source: ${PlaybackPresentation.quality(track.audio)}")
             Text(track.audio.channels?.let { countLabel(it, "channel") } ?: "Channel count unknown")
             Text("Status: ${track.availability.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }}")
@@ -1134,7 +1156,7 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
     if (licenses) {
         val context = androidx.compose.ui.platform.LocalContext.current
         var notice by remember { mutableStateOf("Loading notices…") }
-        LaunchedEffect(Unit) { notice = withContext(Dispatchers.IO) { listOf("NOTICE.txt", "COPYING.MPL", "COPYING.LGPL", "UTFCPP-LICENSE", "MATERIAL-SYMBOLS-NOTICE.txt", "CYBERPUNK-FONTS-NOTICE.txt").joinToString("\n\n") { name -> context.assets.open(name).bufferedReader().use { it.readText() } } } }
+        LaunchedEffect(Unit) { notice = withContext(Dispatchers.IO) { listOf("NOTICE.txt", "COPYING.MPL", "COPYING.LGPL", "UTFCPP-LICENSE", "MATERIAL-SYMBOLS-NOTICE.txt", "CYBERPUNK-FONTS-NOTICE.txt", "KUROMOJI-NOTICE.txt").joinToString("\n\n") { name -> context.assets.open(name).bufferedReader().use { it.readText() } } } }
         AlertDialog(onDismissRequest = { licenses = false }, title = { Text("Open-source notices") }, text = { Text(notice, Modifier.heightIn(max = 450.dp).verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(onClick = { licenses = false }) { Text("Close") } })
     }

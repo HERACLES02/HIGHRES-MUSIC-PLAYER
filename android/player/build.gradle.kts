@@ -6,6 +6,9 @@ plugins {
 val experimentalDirectUsb=providers.gradleProperty("experimentalDirectUsb").orNull=="true"
 val soulseek=providers.gradleProperty("soulseek").orNull=="true"
 val publicSoulseek=providers.gradleProperty("publicSoulseek").orNull=="true"
+// YouTube previews stream audio from YouTube, so only the personal build (-Psoulseek=true) has them; build-player.ps1 -Beta forces it off.
+// The public build compiles src/noYoutubePreviews instead and never resolves or packages NewPipeExtractor.
+val youtubePreviews=soulseek
 android {
     namespace = "com.localmusic.player"
     compileSdk = 36
@@ -15,8 +18,8 @@ android {
         targetSdk = 35
         testInstrumentationRunner = "com.localmusic.player.AudioProcessorChecks"
         buildConfigField("boolean", "PUBLIC_SOULSEEK", publicSoulseek.toString())
-        versionCode = 52
-        versionName = if(experimentalDirectUsb)"0.14.4-direct-coverage" else "0.14.4"
+        versionCode = 61
+        versionName = if(experimentalDirectUsb)"0.17.0-direct-coverage" else "0.17.0"
         buildConfigField("boolean","DIRECT_USB_ENABLED",experimentalDirectUsb.toString())
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         externalNativeBuild { cmake {
@@ -28,6 +31,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // NewPipeExtractor needs the desugared java.nio library below Android 13.
+        isCoreLibraryDesugaringEnabled = youtubePreviews
     }
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {
@@ -36,6 +41,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-preview.pro")
+            if (youtubePreviews) proguardFiles("proguard-youtube-previews.pro")
         }
         create("peerTest") {
             initWith(getByName("debug"))
@@ -64,6 +70,7 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-preview.pro")
+            if (youtubePreviews) proguardFiles("proguard-youtube-previews.pro")
         }
         // Separate package so generating the baseline profile never touches the installed app or its data.
         // Unminified so the profile names real classes; R8 rewrites them for release.
@@ -87,7 +94,10 @@ android {
     (if (soulseek) listOf("main") else listOf("peerTest", "peerPublicTest"))
         .forEach { sourceSets.getByName(it).jniLibs.srcDir(peerLibs) }
     sourceSets.getByName("main").assets.srcDir(rootProject.file("native-usb/notices"))
+    // Both Kuromoji jars carry these files; their text ships as assets/KUROMOJI-NOTICE.txt.
+    packaging.resources.excludes += listOf("META-INF/CONTRIBUTORS.md", "META-INF/LICENSE.md", "META-INF/NOTICE.md")
     sourceSets.getByName("main").java.srcDir(rootProject.file("direct-usb/src/main/java"))
+    sourceSets.getByName("main").java.srcDir(if (youtubePreviews) "src/youtubePreviews/java" else "src/noYoutubePreviews/java")
     sourceSets.getByName("peerPublicTest") {
         manifest.srcFile("src/peerTest/AndroidManifest.xml")
         java.srcDir("src/peerTest/java")
@@ -115,4 +125,8 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    if (youtubePreviews) {
+        implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+        coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
+    }
 }

@@ -54,10 +54,18 @@ internal fun nowPlayingBackground(): Modifier {
         base.background(Brush.verticalGradient(0f to MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f), 0.5f to Color.Transparent)) else base
 }
 
+/** One line that never wraps: shrinks a little when too wide, then cuts the end with "…". */
+@Composable
+private fun SignalBadgeText(text: String, style: androidx.compose.ui.text.TextStyle) {
+    var shrink by remember(text) { mutableStateOf(false) }
+    Text(text, style = if (shrink) style.copy(fontSize = style.fontSize * 0.88f) else style, maxLines = 1, softWrap = false,
+        overflow = TextOverflow.Ellipsis, onTextLayout = { if (it.hasVisualOverflow && !shrink) shrink = true })
+}
+
 @Composable
 fun NowPlayingPanel(track: Track, art: String?, playback: PlaybackSnapshot, controller: MediaController?, ready: Boolean,
     artworkSizePreference: String, store: MusicStore?, revision: Long, send: (String, Bundle) -> Unit, actions: FeatureActions,
-    openQueue: () -> Unit, details: () -> Unit,openAudio:()->Unit,openArtist:()->Unit,openAlbum:()->Unit,clock:PlaybackUiState?=null) {
+    openQueue: () -> Unit, details: () -> Unit,openAudio:()->Unit,openAudioInfo:()->Unit,openArtist:()->Unit,openAlbum:()->Unit,openNative:(String)->Unit,clock:PlaybackUiState?=null) {
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     var optionsOpen by remember { mutableStateOf(false) }
     var timerOpen by rememberSaveable { mutableStateOf(false) }
@@ -138,7 +146,13 @@ fun NowPlayingPanel(track: Track, art: String?, playback: PlaybackSnapshot, cont
         }
         val controls: @Composable () -> Unit = {
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = details, colors = ButtonDefaults.textButtonColors(contentColor = infoColor(MaterialTheme.colorScheme.primary))) { Text(PlaybackPresentation.quality(track.audio), style = readoutStyle(MaterialTheme.typography.labelMedium)) }
+            var signalOpen by remember(track.id) { mutableStateOf(false) }
+            val badge = playback.preview?.label ?: SignalBadge.short(track.audio, playback.direct)
+            TextButton(onClick = { signalOpen = true }, colors = ButtonDefaults.textButtonColors(contentColor = infoColor(MaterialTheme.colorScheme.primary))) {
+                SignalBadgeText(badge, readoutStyle(MaterialTheme.typography.labelMedium))
+            }
+            if (signalOpen) SignalDetailsDialog(controller, track.id.value.toString(), badge, SignalBadge.route(playback.output, playback.direct),
+                playback.direct, openAudioInfo) { signalOpen = false }
             SeekControls(track.id, position, duration, ready) { controller?.seekTo(it) }
             PlaybackButtons(playing, ready, { controller?.seekToPrevious() }, toggle, { controller?.seekToNext() },prominent=true)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -191,7 +205,7 @@ fun NowPlayingPanel(track: Track, art: String?, playback: PlaybackSnapshot, cont
                 IconButton(onClick = { lyricsOpen = false }) { Icon(PlayerGlyph.Close, "Close lyrics") }
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                LyricsPanel(track, store, revision, position, controller, send, actions, expanded = true, beforeImport = { lyricsOpen = false })
+                LyricsPanel(track, store, revision, position, controller, send, actions, openNative, expanded = true, beforeImport = { lyricsOpen = false })
             }
             if (LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

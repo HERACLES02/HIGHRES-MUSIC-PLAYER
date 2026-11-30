@@ -64,6 +64,7 @@ internal class ControlledSoulseekTab(private val app: Context) : SoulseekTab {
     private var destination by mutableStateOf(settings.getString("destination", null)?.let(Uri::parse))
     private var chosen by mutableStateOf(emptyList<FixtureTrack>())
     private var searchOptions by mutableStateOf(PeerSearchOptions())
+    private var handoff by mutableStateOf<Pair<Int, String>?>(null)
     private var visible = false
     private val sharing = FixtureSharing(app, connectivity, scope, { online }) {
         if (!visible) setVisible(false)
@@ -77,6 +78,8 @@ internal class ControlledSoulseekTab(private val app: Context) : SoulseekTab {
 
     override var enabled by mutableStateOf(settings.getBoolean("enabled", false))
         private set
+
+    override fun search(query: String) { handoff = ((handoff?.first ?: 0) + 1) to query.take(300) }
 
     override fun setVisible(visible: Boolean) {
         this.visible = visible
@@ -181,6 +184,7 @@ internal class ControlledSoulseekTab(private val app: Context) : SoulseekTab {
                 "Downloads" else "Search")
         }
         LaunchedEffect(downloadsRequest) { if (downloadsRequest != 0) section = "Downloads" }
+        LaunchedEffect(handoff) { if (handoff != null) section = "Search" }
         val chooseFolder = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val data = result.data
             val tree = data?.data
@@ -366,7 +370,7 @@ internal class ControlledSoulseekTab(private val app: Context) : SoulseekTab {
             } else if (online) {
                 FixtureSearch(enabled = !working && !transfer.running, canDownload, chooseTracks,
                     options = searchOptions, onOptions = { searchOptions = it },
-                    onFolderOpened = { scroll.scrollTo(0) })
+                    onFolderOpened = { scroll.scrollTo(0) }, handoff = handoff)
             }
         }
     }

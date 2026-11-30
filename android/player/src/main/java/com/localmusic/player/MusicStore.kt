@@ -60,6 +60,7 @@ class MusicApplication : Application() {
 /** Owns database access, never an audio engine or playback position timer. */
 class MusicStore(private val context: Context, private val scope: CoroutineScope) {
     val artistLookup by lazy{ArtistLookup(context,this)}
+    val discovery by lazy{OnlineDiscovery(context,this,scope)}
     private val editClaims = mutableMapOf<TrackId, Int>()
     private var editOperations = 0
     @Synchronized fun beginEdit() { editOperations++; mutable.update { it.copy(editBusy = true) } }
@@ -117,6 +118,12 @@ class MusicStore(private val context: Context, private val scope: CoroutineScope
         context.musicPreferences.edit { it[stringPreferencesKey("appearance")] = appearance; it[booleanPreferencesKey("autoScan")] = autoScan }
     }
     suspend fun setHomeGrid(grid:Boolean){AppBackups(context,this).recoverPreferences();context.musicPreferences.edit{it[booleanPreferencesKey("homeGrid")]=grid}}
+    val romaji by lazy { LyricsRomajiCache(context) }
+    /** One app-wide lyrics display choice for songs that can be romanized. */
+    val romajiMode = context.musicPreferences.data.catch { emit(emptyPreferences()) }.map { values ->
+        RomajiMode.entries.firstOrNull { it.name == values[stringPreferencesKey("lyricsRomaji")] } ?: RomajiMode.ORIGINAL
+    }.stateIn(scope, SharingStarted.Eagerly, RomajiMode.ORIGINAL)
+    suspend fun setRomajiMode(mode:RomajiMode){AppBackups(context,this).recoverPreferences();context.musicPreferences.edit{it[stringPreferencesKey("lyricsRomaji")]=mode.name}}
     suspend fun backupPreferences(): BackupPreferences {
         return readPreferences(context.musicPreferences.data.first())
     }
@@ -178,6 +185,15 @@ class MusicStore(private val context: Context, private val scope: CoroutineScope
         }
     }
     fun persist(snapshot: QueueSnapshot) { if (!maintenance) saves.trySend(SessionTask.Save(snapshot)) }
+    /** Counts one play of [id]; PlaybackAuthority calls it at most once per playback. */
+    fun recordPlay(id: TrackId) {
+        val at = System.currentTimeMillis()
+        scope.launch {
+            try { repository().recordPlay(id, at) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error("Play count could not be saved: ${e.message}") }
+        }
+    }
     suspend fun flushSessionSaves() { val done = CompletableDeferred<Unit>(); saves.send(SessionTask.Barrier(done)); done.await() }
     fun error(text: String) { mutable.update { it.copy(error = text) } }
     fun clearError() { mutable.update { it.copy(error = "") } }
