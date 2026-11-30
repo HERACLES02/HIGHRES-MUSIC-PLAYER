@@ -10,12 +10,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.localmusic.core.CyberAccent
 import com.localmusic.core.ThemeAccent
 import com.localmusic.core.ThemeStyles
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsPanel(library: LibraryState, preferences: MusicPreferences, ready: Boolean,
@@ -102,6 +104,7 @@ fun SettingsPanel(library: LibraryState, preferences: MusicPreferences, ready: B
                 (if (YouTubePreviews.AVAILABLE) "It also turns on 30-second previews, streamed from YouTube. " else "") +
                 "Sent to YouTube: artist names and the song or album titles you tap. Never your file names, folders or listening history.",
                 style = MaterialTheme.typography.bodySmall)
+            if (discovery != null) NotInterestedList(discovery)
         }
         extraSettings()
         SettingsCard("Backup & restore") {
@@ -140,4 +143,20 @@ private fun AccentChip(label: String, preview: Color, selected: Boolean, enabled
     FilterChip(selected = selected, enabled = enabled, onClick = onClick, label = { Text(label) }, leadingIcon = {
         Box(Modifier.size(14.dp).background(preview, CircleShape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
     })
+}
+
+/** Artists hidden from Discover with "Not interested". Undo lets them be suggested again from the next Refresh. */
+@Composable
+private fun NotInterestedList(discovery: OnlineDiscovery) {
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(discovery) { try { discovery.loadHidden() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {} }
+    if (discovery.hidden.isEmpty()) return
+    Text("Not interested", style = MaterialTheme.typography.titleSmall)
+    discovery.hidden.forEach { row ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(row.name, Modifier.weight(1f))
+            TextButton(onClick = { scope.launch { try { discovery.undoNotInterested(row.channelId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {} } }) { Text("Undo") }
+        }
+    }
+    Text("Undone artists can be suggested again on Discover.", style = MaterialTheme.typography.bodySmall)
 }

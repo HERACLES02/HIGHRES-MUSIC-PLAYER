@@ -467,6 +467,13 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
             if (screen == "Soulseek") screen = mainScreen
         }
     }
+    val discoverEnabled = store?.discovery?.enabled == true
+    LaunchedEffect(discoverEnabled) {
+        if (!discoverEnabled && mainScreen == "Discover") {
+            mainScreen = "Settings"
+            if (screen == "Discover") screen = mainScreen
+        }
+    }
     val soulseekVisible = soulseekEnabled && screen == "Soulseek" && foreground
     DisposableEffect(soulseek, soulseekVisible) {
         if (soulseekVisible) soulseek.setVisible(true)
@@ -556,7 +563,7 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
         (browseScreen=="Library" && (group!=null || selecting))
     Box(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxSize()) {
-    if (useRail && !browseSecondary) PlayerRail(browseScreen, soulseekEnabled) { tab -> keyboard?.hide(); screen = tab; mainScreen = tab }
+    if (useRail && !browseSecondary) PlayerRail(browseScreen, soulseekEnabled, discoverEnabled) { tab -> keyboard?.hide(); screen = tab; mainScreen = tab }
     Scaffold(modifier = Modifier.weight(1f).imePadding(), topBar = {
         TopAppBar(title = { Text(when (browseScreen) {
             "Home" -> "Local Music"; "Library" -> "Your library"; "Queue" -> "Up next"; else -> browseScreen
@@ -576,7 +583,7 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
                 toggle = { if (playback.playWhenReady) controller?.pause() else controller?.play() },
                 previous = { controller?.seekToPrevious() },
                 next = { controller?.seekToNext() })
-            if (!browseSecondary && !useRail) PlayerNavigation(browseScreen, soulseekEnabled) { tab -> keyboard?.hide(); screen = tab; mainScreen = tab }
+            if (!browseSecondary && !useRail) PlayerNavigation(browseScreen, soulseekEnabled, discoverEnabled) { tab -> keyboard?.hide(); screen = tab; mainScreen = tab }
         }
     }) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
@@ -1018,6 +1025,12 @@ private fun MusicScreen(listeningUi:ListeningToolsUi,backupUi: BackupUiState, pl
                             libraryScroll.requestScrollToItem(0)
                             mainScreen = "Library"; screen = "Library"
                         }
+                    }
+                }
+                "Discover" -> store?.discovery?.takeIf { it.enabled }?.let { discovery ->
+                    Box(Modifier.weight(1f)) {
+                        DiscoverScreen(discovery, library.tracks, soulseek?.takeIf { soulseekEnabled }?.let { tab -> { query: String -> tab.search(query); mainScreen = "Soulseek"; screen = "Soulseek" } },
+                            playback.preview, send)
                     }
                 }
                 "Settings" -> Box(Modifier.weight(1f)) {

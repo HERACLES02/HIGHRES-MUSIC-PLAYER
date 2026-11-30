@@ -67,3 +67,45 @@ object DiscoveryMatch {
             page.topSongs.distinctBy { songKey(it.title) }.filter { songKey(it.title) !in songs }.take(TOP_SONGS))
     }
 }
+
+/** One library song's taste signal for the Discover screen. */
+data class TasteSong(val artists: List<String>, val plays: Long, val favorite: Boolean)
+data class SeedArtist(val name: String, val score: Long)
+/** A suggested artist and the seed artists ([because]) that point to it, best seed first. */
+data class Suggestion(val artist: OnlineArtist, val because: List<String>)
+
+/** Discover screen rules: which library artists to look up, and how their similar artists are ranked. */
+object DiscoverRanking {
+    const val SEEDS = 20
+    /** Score per artist: each play counts 1, each favorite song 5 and each song owned 1, so owning alone never outweighs listening. */
+    private const val FAVORITE = 5
+
+    fun seeds(songs: List<TasteSong>, limit: Int = SEEDS): List<SeedArtist> {
+        val names = LinkedHashMap<String, String>(); val scores = HashMap<String, Long>()
+        for (song in songs) for (artist in song.artists.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy(DiscoveryMatch::artistKey)) {
+            val key = DiscoveryMatch.artistKey(artist)
+            names.putIfAbsent(key, artist)
+            scores[key] = (scores[key] ?: 0) + song.plays + (if (song.favorite) FAVORITE else 0) + 1
+        }
+        return names.map { (key, name) -> SeedArtist(name, scores.getValue(key)) }
+            .sortedWith(compareByDescending<SeedArtist> { it.score }.thenBy { it.name.lowercase() }).take(limit)
+    }
+
+    /**
+     * [similar] holds each seed's similar artists by seed name. Removes the seeds' own YouTube artists ([ownChannels]), library
+     * artists by name and hidden channel IDs, then ranks by how many seeds point to a suggestion, then by those seeds' scores.
+     */
+    fun suggest(seeds: List<SeedArtist>, similar: Map<String, List<OnlineArtist>>, ownChannels: Set<String>,
+        libraryArtists: Collection<String>, hidden: Set<String>): List<Suggestion> {
+        val library = libraryArtists.mapTo(HashSet(), DiscoveryMatch::artistKey)
+        val found = LinkedHashMap<String, Pair<OnlineArtist, MutableList<SeedArtist>>>()
+        for (seed in seeds) for (artist in similar[seed.name].orEmpty()) {
+            if (artist.id in ownChannels || artist.id in hidden || DiscoveryMatch.artistKey(artist.name) in library) continue
+            val from = found.getOrPut(artist.id) { artist to mutableListOf() }.second
+            if (seed !in from) from += seed
+        }
+        return found.values.sortedWith(compareByDescending<Pair<OnlineArtist, MutableList<SeedArtist>>> { it.second.size }
+            .thenByDescending { entry -> entry.second.sumOf { it.score } }.thenBy { it.first.name.lowercase() })
+            .map { (artist, from) -> Suggestion(artist, from.map { it.name }) }
+    }
+}

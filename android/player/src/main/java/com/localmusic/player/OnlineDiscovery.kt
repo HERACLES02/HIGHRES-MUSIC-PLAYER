@@ -6,13 +6,13 @@ import android.util.AtomicFile
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.localmusic.core.ArtistProfile
-import com.localmusic.core.DiscoveryMatch
-import com.localmusic.core.OnlineArtist
-import com.localmusic.core.OnlineSong
+import com.localmusic.core.*
 import com.localmusic.data.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -21,11 +21,14 @@ import java.security.MessageDigest
 /** What the artist page shows: the matched YouTube Music artist and its saved lookup, if one is still fresh. */
 data class DiscoveryShown(val match: DiscoveryArtistRow, val saved: SavedDiscovery?)
 
+/** The Discover screen's state. [suggestions] is null until they have been worked out once; [checking] counts seeds during a Refresh. */
+data class DiscoverState(val suggestions: List<Suggestion>? = null, val checking: Pair<Int, Int>? = null, val error: String = "")
+
 /**
  * The "Online discovery (YouTube Music)" switch and every discovery request. Nothing here reaches the network while the switch is
  * off; saved results are read from the database either way.
  */
-class OnlineDiscovery(private val context: Context, private val store: MusicStore) {
+class OnlineDiscovery(private val context: Context, private val store: MusicStore, private val scope: CoroutineScope) {
     private val settings = context.getSharedPreferences("online-discovery", Context.MODE_PRIVATE)
     var enabled by mutableStateOf(settings.getBoolean("enabled", false)); private set
     fun turn(on: Boolean) { settings.edit().putBoolean("enabled", on).apply(); enabled = on }
@@ -78,6 +81,93 @@ class OnlineDiscovery(private val context: Context, private val store: MusicStor
         online()
         try { runInterruptible { YouTubePreviews.stream(song.id, song.title, artist) } }
         catch (e: CancellationException) { throw e } catch (e: Exception) { throw YouTubeLookupException(YouTubeMusicClient.UNAVAILABLE, e) }
+    }
+
+    var discover by mutableStateOf(DiscoverState()); private set
+    var hidden by mutableStateOf<List<NotInterestedRow>>(emptyList()); private set
+    private var refreshing: Job? = null
+    @Volatile private var refreshesDone = 0
+    // A suggested artist's lookup lives only while the app runs: suggestions are not library artists, so nothing is saved for them.
+    private val suggestedPages = java.util.concurrent.ConcurrentHashMap<String, DiscoveryPage>()
+    private val suggestedSongs = java.util.concurrent.ConcurrentHashMap<String, OnlineSong>()
+
+    private suspend fun seeds(tracks: List<Track>): List<SeedArtist> {
+        val plays = store.repository().playCounts().associate { it.trackId to it.plays }
+        return DiscoverRanking.seeds(tracks.map { TasteSong(it.tags.artists, plays[it.id.value.toString()] ?: 0, it.favorite) })
+    }
+
+    /** Works suggestions out from saved results only; never reaches the network. */
+    private suspend fun suggest(tracks: List<Track>, seeds: List<SeedArtist>): List<Suggestion> {
+        val pages = seeds.mapNotNull { seed ->
+            try { saved(seed.name)?.saved?.let { seed.name to it.page } } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        }.toMap()
+        hidden = store.repository().notInterested()
+        return DiscoverRanking.suggest(seeds, pages.mapValues { it.value.similar }, pages.values.mapTo(HashSet()) { it.artist.id },
+            tracks.flatMap { it.tags.artists + listOfNotNull(it.tags.albumArtist) }, hidden.mapTo(HashSet()) { it.channelId })
+    }
+
+    /** Shows the last results (saved for 7 days) when the screen opens. */
+    suspend fun loadSuggestions(tracks: List<Track>) = withContext(Dispatchers.IO) {
+        if (refreshing?.isActive == true) return@withContext
+        val before = refreshesDone
+        val suggestions = try { suggest(tracks, seeds(tracks)) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@withContext }
+        // A Refresh that started or finished meanwhile has newer results.
+        if (refreshing?.isActive != true && refreshesDone == before) discover = discover.copy(suggestions = suggestions)
+    }
+
+    /**
+     * Refresh on the Discover screen: looks up each seed whose saved result is missing or older than 7 days, one at a time, saving
+     * each as the artist page would. It keeps running if the screen is left, and a failed seed only adds to the message at the end.
+     */
+    fun refreshSuggestions(tracks: List<Track>) {
+        if (!enabled || refreshing?.isActive == true) return
+        refreshing = scope.launch(Dispatchers.IO) {
+            var failed = 0; var lastError = ""
+            try {
+                val seeds = seeds(tracks)
+                seeds.forEachIndexed { index, seed ->
+                    if (!enabled) return@forEachIndexed
+                    discover = discover.copy(checking = index + 1 to seeds.size, error = "")
+                    try { if (saved(seed.name)?.saved == null) refresh(seed.name) } catch (e: CancellationException) { throw e } catch (e: Exception) { failed++; lastError = e.message ?: YouTubeMusicClient.UNAVAILABLE }
+                }
+                val error = when {
+                    seeds.isEmpty() -> "Add some music first: suggestions come from the artists in your library."
+                    failed > 0 -> "$failed of ${seeds.size} artists couldn't be checked. $lastError"
+                    else -> ""
+                }
+                discover = DiscoverState(suggest(tracks, seeds), null, error)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                discover = discover.copy(checking = null, error = e.message ?: YouTubeMusicClient.UNAVAILABLE)
+            } finally { refreshesDone++ }
+        }
+    }
+
+    suspend fun notInterested(artist: OnlineArtist) = withContext(Dispatchers.IO) {
+        store.repository().markNotInterested(NotInterestedRow(artist.id, artist.name.take(300), System.currentTimeMillis()))
+        hidden = store.repository().notInterested()
+        discover = discover.copy(suggestions = discover.suggestions?.filterNot { it.artist.id == artist.id })
+    }
+
+    /** Settings' undo: the artist can be suggested again from the next Refresh. */
+    suspend fun undoNotInterested(channelId: String) = withContext(Dispatchers.IO) {
+        store.repository().undoNotInterested(channelId)
+        hidden = store.repository().notInterested()
+    }
+
+    suspend fun loadHidden() = withContext(Dispatchers.IO) { hidden = store.repository().notInterested() }
+
+    /** A suggested artist's top songs and full album list (up to 3 requests the first time). */
+    suspend fun suggestedArtist(artist: OnlineArtist): DiscoveryPage = withContext(Dispatchers.IO) {
+        suggestedPages[artist.id] ?: run { online(); runInterruptible { client.discover(artist.id) } }.also { suggestedPages[artist.id] = it }
+    }
+
+    /** A suggestion's preview plays the artist's first top song: one request when that song isn't known yet. */
+    suspend fun previewArtist(artist: OnlineArtist): PreviewStream = withContext(Dispatchers.IO) {
+        online()
+        val song = suggestedPages[artist.id]?.topSongs?.firstOrNull() ?: suggestedSongs[artist.id]
+            ?: runInterruptible { client.artistPage(artist.id) }.page.topSongs.firstOrNull()?.also { suggestedSongs[artist.id] = it }
+            ?: throw YouTubeLookupException("YouTube Music lists no songs to preview for ${artist.name}.")
+        preview(song, artist.name)
     }
 
     /** A cached photo file; downloaded only while the switch is on. */

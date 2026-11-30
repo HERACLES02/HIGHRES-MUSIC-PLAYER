@@ -67,4 +67,5 @@ interface PlayerDao {
     @Query("DELETE FROM discovery_result WHERE fetchedAtMs<=:beforeMs") suspend fun deleteDiscoveryResults(beforeMs: Long)
     @Upsert suspend fun putNotInterested(row: NotInterestedRow)
     @Query("SELECT * FROM discovery_not_interested ORDER BY addedAtMs,channelId") suspend fun notInterested(): List<NotInterestedRow>
+    @Query("DELETE FROM discovery_not_interested WHERE channelId=:channelId") suspend fun deleteNotInterested(channelId: String)
 }

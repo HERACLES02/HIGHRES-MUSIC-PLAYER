@@ -60,7 +60,7 @@ class MusicApplication : Application() {
 /** Owns database access, never an audio engine or playback position timer. */
 class MusicStore(private val context: Context, private val scope: CoroutineScope) {
     val artistLookup by lazy{ArtistLookup(context,this)}
-    val discovery by lazy{OnlineDiscovery(context,this)}
+    val discovery by lazy{OnlineDiscovery(context,this,scope)}
     private val editClaims = mutableMapOf<TrackId, Int>()
     private var editOperations = 0
     @Synchronized fun beginEdit() { editOperations++; mutable.update { it.copy(editBusy = true) } }

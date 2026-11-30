@@ -288,6 +288,7 @@ class PlayerRepository(private val database: PlayerDatabase) {
     }
     suspend fun notInterested(): List<NotInterestedRow> = dao.notInterested()
     suspend fun markNotInterested(row: NotInterestedRow) = dao.putNotInterested(row)
+    suspend fun undoNotInterested(channelId: String) = dao.deleteNotInterested(channelId)
     suspend fun edits(): List<FileEditRow> = dao.edits()
     suspend fun edit(id: String): FileEditRow? = dao.edit(id)
     suspend fun saveEdit(row: FileEditRow) = database.useWriterConnection { connection ->

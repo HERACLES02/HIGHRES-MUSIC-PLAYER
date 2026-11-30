@@ -385,6 +385,9 @@ private suspend fun migrationFrom6(path: Path) {
     repo.saveDiscoveryMatch(DiscoveryArtistRow("mira", page.artist.id, "Mira", page.artist.photoUrl, true, 40))
     expect(repo.discoveryResult("mira", 1000 + 7 * day) == null, "Results older than 7 days are dropped")
     expect(repo.discoveryResult("mira", 2000) == null, "A dropped result stays gone")
+    repo.markNotInterested(NotInterestedRow("UCcccccccccccccccccccccc", "Other", 50))
+    repo.undoNotInterested("UCbbbbbbbbbbbbbbbbbbbbbb")
+    expect(repo.notInterested() == listOf(NotInterestedRow("UCcccccccccccccccccccccc", "Other", 50)), "Undo removes only that artist from Not interested")
     db.close()
     BundledSQLiteDriver().open(path.toString()).use { connection ->
         connection.prepare("PRAGMA user_version").use { s -> s.step(); expect(s.getLong(0) == 7L, "Migrated database is version 7") }
