@@ -71,7 +71,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File android\build-player.ps1
 ```
 
 This runs the core and data tests, release assembly and lint, and schema
-verification. It writes `android/releases/local-music-0.17.0-beta-unsigned.apk`
+verification. It writes `android/releases/local-music-0.17.1-beta-unsigned.apk`
 with experimental Direct USB disabled. Sign it with the private release key
 before installing it. Export a Local Music backup before replacing a preview
 signed with a different key.

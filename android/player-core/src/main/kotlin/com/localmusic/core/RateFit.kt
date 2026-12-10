@@ -24,11 +24,19 @@ object RateFit {
      *  and keeping one output rate is what stops the song-change click. */
     val FAMILY_441 = setOf(44100, 88200, 176400, 352800)
 
+    /** Media3's codec MIME types for MP3 (all layers), AAC, Opus and Vorbis. Judged by the decoder's input codec, never
+     *  the file extension: `.m4a` can be ALAC and `.ogg` can be FLAC. An unknown or missing codec counts as lossless. */
+    private val LOSSY_CODECS = setOf("audio/mpeg", "audio/mpeg-L1", "audio/mpeg-L2", "audio/mp4a-latm", "audio/opus", "audio/vorbis")
+
+    fun isLossy(sampleMimeType: String?): Boolean = sampleMimeType in LOSSY_CODECS
+
     /** Returns [sourceHz] when the app should not resample. [dacRates] is empty unless the caller's conditions
-     *  hold (Prefer Android USB and Match DAC rate on, exactly one USB DAC). */
-    fun target(sourceHz: Int, dacRates: Set<Int>, sdkInt: Int, channelCount: Int = 2, carriesEncoderTrim: Boolean = false): Int {
+     *  hold (Prefer Android USB and Match DAC rate on, exactly one USB DAC). A [lossy] song (see [isLossy]) is never
+     *  resampled by the app. */
+    fun target(sourceHz: Int, dacRates: Set<Int>, sdkInt: Int, channelCount: Int = 2, carriesEncoderTrim: Boolean = false, lossy: Boolean = false): Int {
         // Media3 trims encoder delay/padding in frames at the configured rate; skipping these formats keeps that exact.
-        if (channelCount != 2 || carriesEncoderTrim) return sourceHz
+        // Lossy songs are skipped by rule (purity), not for an audible fault.
+        if (channelCount != 2 || carriesEncoderTrim || lossy) return sourceHz
         // On the OPPO CPH1937 (Android 11) the audio policy mixed an 88.2 kHz float track at 48 kHz/16-bit even though
         // the DAC listed 88.2 kHz, while 96 kHz reached a DIRECT output. Moving between those two outputs at a song
         // change clicks, so the 44.1 kHz family joins the 48 kHz family at 96 kHz, even when the DAC lists its rate.

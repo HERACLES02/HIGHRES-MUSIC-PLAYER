@@ -742,6 +742,7 @@ class PlaybackAuthority(private val context: Context, private val changed: () ->
             .put("routedDevice", routeInfo.optString("routedDevice"))
             .put("routeStrategy", routeInfo.optString("strategy"))
             .put("appResampling", outputProviders[engine]?.appResample?.let(RateFit::describe) ?: JSONObject.NULL)
+            .put("lossyKept", outputProviders[engine]?.lossyKept == true)
     }
     fun report(): String {
         observePosition()

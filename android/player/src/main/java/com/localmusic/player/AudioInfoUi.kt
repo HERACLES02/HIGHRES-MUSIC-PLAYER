@@ -49,6 +49,7 @@ fun SignalDetailsDialog(controller:MediaController?,currentId:String,badge:Strin
         if(snapshot==null)Text(failure?:"Reading audio info…")
         else {
             snapshot.optString("appResampling").takeIf{it.isNotBlank()&&it!="null"}?.let{InfoLine("App resampling",it)}
+            if(snapshot.optBoolean("lossyKept"))InfoLine("App resampling","Not resampled by the app (lossy song)")
             val client=snapshot.optJSONObject("client")
             if(client!=null&&client.optInt("audioTrackSampleRateHz")>0)
                 InfoLine("AudioTrack client format","${rate(client.optInt("audioTrackSampleRateHz"))} · ${channels(client.optInt("channelCount"))} · ${encoding(client.optInt("audioTrackEncoding"))}")
@@ -86,6 +87,7 @@ fun AudioInfoPanel(controller:MediaController?,currentId:String) {
                 InfoLine("EQ",if(snapshot.optBoolean("eqEnabled"))"On · ${snapshot.optString("preset")}" else "Off")
                 InfoLine("ReplayGain",snapshot.optString("replayGain","OFF").lowercase().replaceFirstChar{it.uppercase()})
                 snapshot.optString("appResampling").takeIf{it.isNotBlank()&&it!="null"}?.let{InfoLine("App resampling",it)}
+                if(snapshot.optBoolean("lossyKept"))InfoLine("App resampling","Not resampled by the app (lossy song)")
                 Text("EQ and ReplayGain use Double arithmetic. Float PCM has about 24 significant bits of precision.",style=MaterialTheme.typography.bodySmall)
             }}
             item{InfoCard("Output requested") {
