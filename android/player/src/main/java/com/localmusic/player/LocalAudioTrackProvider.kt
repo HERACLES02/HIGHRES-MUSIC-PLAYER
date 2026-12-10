@@ -70,11 +70,23 @@ class LocalAudioOutputProvider(
     @Volatile var appResample: AppResample? = null
         private set
 
-    /** Called by [PrecisionAudioSink] when a format is applied: the rate Media3 should be configured with. */
+    /** The codec of the stream being decoded (e.g. "audio/mpeg"), set by the audio renderer before the sink is configured. */
+    @Volatile var inputCodec: String? = null
+
+    /** Prefer Android USB and Match DAC rate are on and the song is lossy, so the lossy rule applies (plan decision 6),
+     *  even when another rule would also have kept its rate. Shown as "Not resampled by the app (lossy song)". */
+    @Volatile var lossyKept = false
+        private set
+
+    /** Called by [PrecisionAudioSink] when a format is applied: the rate Media3 should be configured with. A lossy song
+     *  ([RateFit.isLossy], judged by [inputCodec]) is never resampled by the app. */
     fun fitRate(format: Format): Int {
-        val target = if (preferAndroidUsb && matchDacRate) RateFit.target(format.sampleRate, routeManager.fitRates(), routeManager.sdkInt,
-            format.channelCount, format.encoderDelay > 0 || format.encoderPadding > 0) else format.sampleRate
+        val fitting = preferAndroidUsb && matchDacRate
+        val lossy = RateFit.isLossy(inputCodec)
+        val target = if (fitting) RateFit.target(format.sampleRate, routeManager.fitRates(), routeManager.sdkInt,
+            format.channelCount, format.encoderDelay > 0 || format.encoderPadding > 0, lossy) else format.sampleRate
         appResample = if (target != format.sampleRate) AppResample(format.sampleRate, target) else null
+        lossyKept = fitting && lossy
         return target
     }
 

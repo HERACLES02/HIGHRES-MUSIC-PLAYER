@@ -2,6 +2,14 @@
 package com.localmusic.player
 
 import android.content.Context
+import android.os.Handler
+import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.FormatHolder
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
@@ -124,6 +132,25 @@ class MusicRenderers(context:Context,private val processor:MusicAudioProcessor,
         val sink=DefaultAudioSink.Builder(context).setEnableFloatOutput(true)
             .setAudioOutputProvider(output).build()
         return PrecisionAudioSink(sink,processor,output::fitRate)
+    }
+    override fun buildAudioRenderers(context:Context,extensionRendererMode:Int,mediaCodecSelector:MediaCodecSelector,
+        enableDecoderFallback:Boolean,audioSink:AudioSink,eventHandler:Handler,eventListener:AudioRendererEventListener,out:ArrayList<Renderer>) {
+        super.buildAudioRenderers(context,extensionRendererMode,mediaCodecSelector,enableDecoderFallback,audioSink,eventHandler,eventListener,out)
+        val index=out.indexOfFirst{it.javaClass==MediaCodecAudioRenderer::class.java}
+        if(index>=0)out[index]=CodecRecordingAudioRenderer(context,codecAdapterFactory,mediaCodecSelector,enableDecoderFallback,
+            eventHandler,eventListener,audioSink,output)
+    }
+}
+
+/** Media3 1.10.1 calls onInputFormatChanged when it reads a stream's format, and configures the sink only later, when
+ *  that stream's first decoded output arrives (also for a gapless next song). So the codec recorded here is the one
+ *  [LocalAudioOutputProvider.fitRate] sees; the sink itself only receives decoded PCM. */
+private class CodecRecordingAudioRenderer(context:Context,codecAdapterFactory:MediaCodecAdapter.Factory,selector:MediaCodecSelector,
+    enableDecoderFallback:Boolean,eventHandler:Handler,eventListener:AudioRendererEventListener,sink:AudioSink,
+    private val output:LocalAudioOutputProvider):MediaCodecAudioRenderer(context,codecAdapterFactory,selector,enableDecoderFallback,eventHandler,eventListener,sink) {
+    override fun onInputFormatChanged(formatHolder:FormatHolder):DecoderReuseEvaluation? {
+        output.inputCodec=formatHolder.format?.sampleMimeType
+        return super.onInputFormatChanged(formatHolder)
     }
 }
 
