@@ -28,3 +28,13 @@ Open [one GitHub issue per bug](https://github.com/HERACLES02/HIGHRES-MUSIC-PLAY
 - Expected behavior and actual behavior
 
 For a playback problem, go to **Settings → Playback & support → Save playback report**. Review the report for song titles before sharing it.
+
+## License
+
+Copyright (C) 2026 HERACLES02
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [GNU General Public License](LICENSE) for more details.
+
+Bundled third-party code, libraries, fonts and icons keep their own licenses; see the notice files next to them (for example `android/native-usb/notices`, `android/native-tags/notices` and `android/player/src/main/assets`).
